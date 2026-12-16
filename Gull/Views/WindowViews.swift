@@ -110,9 +110,10 @@ extension View {
     func readerChrome(model: ReaderModel) -> some View { modifier(ReaderChrome(model: model)) }
 }
 
-/// The toolbar's reading settings: typography for reflowable books, page zoom for PDFs.
-/// Typography edits go to the global settings, or to this book alone once
-/// "This Book Only" is on.
+/// The toolbar's reading settings for the book showing. Everything here applies
+/// to this book only: typography starts from the global settings (Gull ›
+/// Settings) and a change here sets the book apart; pages, width and the
+/// chapter scrollbar are always per book. PDFs get page zoom instead.
 struct ReadingSettingsMenu: View {
     @Bindable var model: ReaderModel
     @Bindable private var settings = ReaderSettings.shared
@@ -120,58 +121,50 @@ struct ReadingSettingsMenu: View {
 
     var body: some View {
         Menu {
-            Toggle("Chapter Scrollbar", isOn: $settings.chapterScrollbar)
-            Divider()
+            Toggle("Chapter Scrollbar", isOn: model.layoutBinding(\.chapterScrollbar, \.chapterScrollbar))
             if model.isPDF {
+                Divider()
                 Picker("Zoom", selection: $settings.pdfZoom) {
                     ForEach(PDFZoom.options, id: \.value) { Text($0.label).tag($0.value) }
                 }
                 .pickerStyle(.inline)
             } else {
-                Section(model.usesBookSettings ? "Settings for This Book" : "Settings for All Books") {
-                    Toggle("This Book Only", isOn: Binding(
-                        get: { model.usesBookSettings },
-                        set: { model.usesBookSettings = $0 }))
-                        .disabled(!model.hasBook)
-                    if model.usesBookSettings {
-                        Button("Match All Books") {
-                            model.usesBookSettings = false
-                            model.usesBookSettings = true
-                        }
-                        .disabled(bookSettings.overrides(for: model.highlightKey)?.isEmpty ?? true)
-                    }
-                }
+                Toggle("Paginated", isOn: model.layoutBinding(\.paginated, \.paginated))
+                Toggle("Full Width", isOn: model.layoutBinding(\.fullWidth, \.fullWidth))
                 Divider()
-                Toggle("Paginated", isOn: model.layoutBinding(\.paginated, \.paginated, \.paginated))
-                Toggle("Full Width", isOn: model.layoutBinding(\.fullWidth, \.fullWidth, \.fullWidth))
-                Divider()
-                FontMenu(selection: model.layoutBinding(\.font, \.font, \.font),
-                         cjkSelection: model.layoutBinding(\.cjkFont, \.cjkFont, \.cjkFont))
-                Picker(selection: model.layoutBinding(\.fontSize, \.fontSize, \.fontSize)) {
+                FontPickers(selection: model.layoutBinding(\.font, \.font),
+                            cjkSelection: model.layoutBinding(\.cjkFont, \.cjkFont))
+                Picker(selection: model.layoutBinding(\.fontSize, \.fontSize)) {
                     ForEach(ReaderSettings.fontSizes, id: \.value) { Text($0.label).tag($0.value) }
                 } label: {
                     Label("Font Size", systemImage: "textformat.size")
                 }
-                Picker(selection: model.layoutBinding(\.lineHeight, \.lineHeight, \.lineHeight)) {
+                Picker(selection: model.layoutBinding(\.lineHeight, \.lineHeight)) {
                     ForEach(ReaderSettings.lineHeights, id: \.value) { Text($0.label).tag($0.value) }
                 } label: {
                     Label("Line Height", systemImage: "arrow.up.and.down.text.horizontal")
                 }
-                Picker(selection: model.layoutBinding(\.paraSpacing, \.paraSpacing, \.paraSpacing)) {
+                Picker(selection: model.layoutBinding(\.paraSpacing, \.paraSpacing)) {
                     ForEach(ReaderSettings.paragraphSpacings, id: \.value) { Text($0.label).tag($0.value) }
                 } label: {
                     Label("Paragraphs", systemImage: "text.justify.left")
+                }
+                if model.hasOwnTypography {
+                    Divider()
+                    Button("Use Default Typography") { model.useGlobalTypography() }
                 }
             }
         } label: {
             Label("Reading Settings", systemImage: "textformat.size")
         }
-        .help("Reading Settings")
+        .disabled(!model.hasBook)
+        .help("Reading Settings for This Book")
     }
 }
 
-/// Font and CJK font choices: the bundled fonts, then any installed family.
-private struct FontMenu: View {
+/// Font and CJK font submenus: the bundled fonts, then any installed family.
+/// Shared by the toolbar menu (this book) and Settings (all books).
+struct FontPickers: View {
     @Binding var selection: String
     @Binding var cjkSelection: String
 
@@ -205,8 +198,7 @@ private struct FontMenu: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            Label("Chinese & Japanese Text: \(cjkSelection.isEmpty ? "Automatic" : SystemFonts.displayName(FontChoice.label(for: cjkSelection)))",
-                  systemImage: "character.textbox")
+            Label("Chinese & Japanese Text: \(SystemFonts.cjkLabel(for: cjkSelection))", systemImage: "character.textbox")
         }
     }
 }

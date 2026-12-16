@@ -33,13 +33,6 @@ struct FootnoteState: Equatable, Identifiable {
     var rect: CGRect
 }
 
-/// The note popover, anchored on the highlight it belongs to.
-struct NoteEditorState: Equatable, Identifiable {
-    let id = UUID()
-    var highlightId: String
-    var rect: CGRect
-}
-
 enum InspectorMode: String, CaseIterable, Identifiable {
     case toc, highlights, bookmarks, search
     var id: String { rawValue }
@@ -96,7 +89,6 @@ final class ReaderModel {
     /// The reader's place: at the top of the view, and at its bottom (for bookmarks on screen).
     private(set) var currentPosition: ReadingPosition?
     private(set) var endPosition: ReadingPosition?
-    var noteEditor: NoteEditorState?
 
     /// The toolbar popover showing contents, highlights, or search, if any.
     var openPanel: InspectorMode?
@@ -174,7 +166,6 @@ final class ReaderModel {
         hideNavigationHint()
         currentPosition = nil
         endPosition = nil
-        noteEditor = nil
         toc = []
         tocTargets = []
         activeTocIndex = nil
@@ -227,7 +218,8 @@ final class ReaderModel {
             didLoad(title: book.title, identifier: book.identifier, path: url.path)
             phase = .reflowable
             web.load(token: token, position: PositionStore.shared.position(for: url.path), highlights: highlights,
-                     searchTerms: SearchIndex.terms(for: searchQuery), style: readingStyle(theme: ReaderSettings.shared.currentTheme))
+                     searchTerms: SearchIndex.terms(for: searchQuery), style: readingStyle(theme: ReaderSettings.shared.currentTheme),
+                     hideScrollbar: layout.chapterScrollbar)
             buildSearchIndex {
                 SearchIndex(chapters: book.chapters.map { ($0.id, $0.href, $0.text, nil) }, toc: book.toc)
             }
@@ -640,33 +632,11 @@ final class ReaderModel {
         refreshHighlight(id)
     }
 
-    func setHighlightNote(_ id: String, _ note: String) {
-        guard !highlightKey.isEmpty else { return }
-        HighlightStore.shared.setNote(note, for: id, key: highlightKey)
-        refreshHighlight(id)
-    }
-
     private func refreshHighlight(_ id: String) {
         guard let highlight = highlight(id) else { return }
         switch phase {
         case .reflowable: web.updateHighlight(highlight)
         case .pdf: pdf.updateHighlight(highlight)
-        default: break
-        }
-    }
-
-    /// Opens the note popover on a highlight in the page.
-    func editNote(_ id: String) {
-        openPanel = nil
-        footnote = nil
-        switch phase {
-        case .reflowable:
-            web.highlightRect(id) { [weak self] rect in
-                guard let self else { return }
-                noteEditor = NoteEditorState(highlightId: id, rect: rect ?? CGRect(x: 40, y: 40, width: 1, height: 1))
-            }
-        case .pdf:
-            noteEditor = NoteEditorState(highlightId: id, rect: pdf.highlightRect(id) ?? CGRect(x: 40, y: 40, width: 1, height: 1))
         default: break
         }
     }
@@ -772,7 +742,6 @@ final class ReaderModel {
 
     func removeHighlight(_ id: String) {
         guard !highlightKey.isEmpty else { return }
-        if noteEditor?.highlightId == id { noteEditor = nil }
         HighlightStore.shared.remove(id, key: highlightKey)
         switch phase {
         case .reflowable: web.removeHighlight(id)
@@ -792,7 +761,7 @@ final class ReaderModel {
 
     // MARK: Style
 
-    /// The typography for this book: the global settings with its own overrides on top.
+    /// How this book is set: the global settings with the book's own on top.
     var layout: BookLayout {
         ReaderSettings.shared.layout.applying(BookSettingsStore.shared.overrides(for: highlightKey))
     }
@@ -801,31 +770,29 @@ final class ReaderModel {
         ReaderSettings.style(layout: layout, theme: theme)
     }
 
-    /// Whether typography edits apply to this book only.
-    var usesBookSettings: Bool {
-        get { BookSettingsStore.shared.isEnabled(for: highlightKey) }
-        set { BookSettingsStore.shared.setEnabled(newValue, for: highlightKey) }
+    /// Whether this book sets its own font, size, line height or paragraph spacing.
+    var hasOwnTypography: Bool { BookSettingsStore.shared.overrides(for: highlightKey)?.hasTypography ?? false }
+
+    /// Goes back to the global typography (layout choices stay).
+    func useGlobalTypography() {
+        BookSettingsStore.shared.update(highlightKey) { $0.clearTypography() }
     }
 
-    /// A binding for one typography setting that reads this book's value and
-    /// writes to the book's overrides in "This Book Only" mode, else to the global setting.
-    func layoutBinding<Value: Equatable>(_ global: ReferenceWritableKeyPath<ReaderSettings, Value>,
-                                         _ local: WritableKeyPath<LayoutOverrides, Value?>,
+    /// A binding for one of this book's settings, as the toolbar menu edits them.
+    func layoutBinding<Value: Equatable>(_ local: WritableKeyPath<LayoutOverrides, Value?>,
                                          _ effective: KeyPath<BookLayout, Value>) -> Binding<Value> {
         Binding(
-            get: { [weak self] in self?.layout[keyPath: effective] ?? ReaderSettings.shared[keyPath: global] },
-            set: { [weak self] value in self?.setLayout(value, global, local) })
+            get: { [weak self] in (self?.layout ?? ReaderSettings.shared.layout)[keyPath: effective] },
+            set: { [weak self] value in self?.setLayout(value, local, effective) })
     }
 
-    func setLayout<Value: Equatable>(_ value: Value, _ global: ReferenceWritableKeyPath<ReaderSettings, Value>,
-                                     _ local: WritableKeyPath<LayoutOverrides, Value?>) {
-        if usesBookSettings {
-            // A value equal to the global one is no difference, so the book keeps following it.
-            let matchesGlobal = ReaderSettings.shared[keyPath: global] == value
-            BookSettingsStore.shared.update(highlightKey) { $0[keyPath: local] = matchesGlobal ? nil : value }
-        } else {
-            ReaderSettings.shared[keyPath: global] = value
-        }
+    /// Sets a value for this book only. A value equal to the global one (or the
+    /// layout default) isn't stored, so the book keeps following it.
+    func setLayout<Value: Equatable>(_ value: Value, _ local: WritableKeyPath<LayoutOverrides, Value?>,
+                                     _ effective: KeyPath<BookLayout, Value>) {
+        guard hasBook else { return }
+        let inherited = ReaderSettings.shared.layout[keyPath: effective]
+        BookSettingsStore.shared.update(highlightKey) { $0[keyPath: local] = value == inherited ? nil : value }
     }
 
     func stepFontSize(_ direction: Int) {
@@ -834,11 +801,13 @@ final class ReaderModel {
 
     func toggleFullWidth() { setLayout(!layout.fullWidth, \.fullWidth, \.fullWidth) }
     func togglePaginated() { setLayout(!layout.paginated, \.paginated, \.paginated) }
+    func toggleChapterScrollbar() { setLayout(!layout.chapterScrollbar, \.chapterScrollbar, \.chapterScrollbar) }
 
     func applySettings(_ settings: ReaderSettings, theme: ReaderTheme) {
-        web.apply(style: readingStyle(theme: theme), hideScrollbar: settings.chapterScrollbar)
+        let layout = layout
+        web.apply(style: readingStyle(theme: theme), hideScrollbar: layout.chapterScrollbar)
         pdf.apply(zoom: settings.pdfZoom)
         pdf.apply(background: theme.background)
-        pdf.setScrollerHidden(settings.chapterScrollbar)
+        pdf.setScrollerHidden(layout.chapterScrollbar)
     }
 }

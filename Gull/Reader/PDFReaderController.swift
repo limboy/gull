@@ -24,7 +24,6 @@ final class PDFReaderController: NSObject {
         pdfView.onHighlightMenu = { [weak self] color in self?.model?.highlightSelection(color: color) }
         pdfView.onRemoveHighlightMenu = { [weak self] id in self?.model?.removeHighlight(id) }
         pdfView.onSetColorMenu = { [weak self] id, color in self?.model?.setHighlightColor(id, color) }
-        pdfView.onEditNoteMenu = { [weak self] id in self?.model?.editNote(id) }
         pdfView.onCopyCitationMenu = { [weak self] target in self?.copyCitation(target) }
         pdfView.highlightLookup = { [weak self] id in self?.model?.highlight(id) }
         pdfView.currentHighlightColor = { [weak self] in self?.model?.highlightColor ?? .yellow }
@@ -330,14 +329,12 @@ final class PDFReaderController: NSObject {
               let selection = page.selection(for: NSRange(location: highlight.start, length: highlight.end - highlight.start))
         else { return }
         let lines = selection.selectionsByLine()
-        for (index, line) in lines.enumerated() {
+        for line in lines {
             let style = highlight.style
             let annotation = PDFAnnotation(bounds: line.bounds(for: page), forType: style == .underline ? .underline : .highlight,
                                            withProperties: nil)
             annotation.color = style.nsColor.withAlphaComponent(style == .underline ? 0.9 : 0.45)
             annotation.userName = "gull:\(highlight.id)"
-            // The note shows as the annotation's tooltip-like contents on the last line.
-            if index == lines.count - 1, highlight.hasNote { annotation.contents = highlight.note }
             page.addAnnotation(annotation)
             annotations[highlight.id, default: []].append((page, annotation))
         }
@@ -348,14 +345,6 @@ final class PDFReaderController: NSObject {
         guard let document = pdfView.document, let (page, annotation) = annotations[id]?.first else { return nil }
         let bounds = page.bounds(for: pdfView.displayBox)
         return Double(document.index(for: page)) + max(0, min(1, (bounds.maxY - annotation.bounds.maxY) / max(bounds.height, 1)))
-    }
-
-    /// The highlight's first line in SwiftUI overlay coordinates (top-left origin, below the toolbar).
-    func highlightRect(_ id: String) -> CGRect? {
-        guard let (page, annotation) = annotations[id]?.first else { return nil }
-        let rect = pdfView.convert(annotation.bounds, from: page)
-        let y = pdfView.isFlipped ? rect.minY : pdfView.bounds.height - rect.maxY
-        return CGRect(x: rect.minX, y: y - insets.top, width: rect.width, height: rect.height)
     }
 
     func updateHighlight(_ highlight: Highlight) {
@@ -406,8 +395,7 @@ final class PDFReaderController: NSObject {
                 suffix: ns.substring(with: NSRange(location: end, length: min(32, ns.length - end))),
                 createdAt: Date.now.timeIntervalSince1970 * 1000, color: color.rawValue)
             model.addHighlight(highlight, replacing: overlapping.map(\.id))
-            // The store merged the swallowed highlights' notes in; draw what it kept.
-            addAnnotations(for: model.highlight(highlight.id) ?? highlight, on: page)
+            addAnnotations(for: highlight, on: page)
             if let unit = unit(of: highlight.id) {
                 var offsets = model.highlightOffsets
                 offsets[highlight.id] = unit
@@ -459,7 +447,7 @@ private final class InvisibleScroller: NSScroller {
 }
 
 /// A `PDFView` whose context menu offers Highlight (with colors), Copy with
-/// Citation and Search in Book for a selection, and note, color and removal
+/// Citation and Search in Book for a selection, and color and removal
 /// over an existing Gull highlight.
 final class ReaderPDFView: PDFView {
     enum CitationTarget { case highlight(String), selection }
@@ -467,7 +455,6 @@ final class ReaderPDFView: PDFView {
     var onHighlightMenu: ((HighlightColor?) -> Void)?
     var onRemoveHighlightMenu: ((String) -> Void)?
     var onSetColorMenu: ((String, HighlightColor) -> Void)?
-    var onEditNoteMenu: ((String) -> Void)?
     var onCopyCitationMenu: ((CitationTarget) -> Void)?
     var onSearchMenu: ((String) -> Void)?
     var highlightLookup: ((String) -> Highlight?)?
@@ -481,8 +468,6 @@ final class ReaderPDFView: PDFView {
         menuHighlightId = highlightId
         let hasSelection = !(currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if let id = highlightId, let highlight = highlightLookup?(id) {
-            items.append(HighlightMenus.item(highlight.hasNote ? "Edit Note…" : "Add Note…", "note.text",
-                                             #selector(editNoteFromMenu), target: self))
             items.append(HighlightMenus.colorMenu(selected: highlight.style, target: self, action: #selector(colorFromMenu(_:))))
             items.append(HighlightMenus.item("Remove Highlight", "eraser", #selector(removeHighlightFromMenu), target: self))
         } else if hasSelection {
@@ -515,7 +500,6 @@ final class ReaderPDFView: PDFView {
     }
     @objc private func searchFromMenu() { if let text = currentSelection?.string { onSearchMenu?(text) } }
     @objc private func removeHighlightFromMenu() { if let id = menuHighlightId { onRemoveHighlightMenu?(id) } }
-    @objc private func editNoteFromMenu() { if let id = menuHighlightId { onEditNoteMenu?(id) } }
     @objc private func colorFromMenu(_ sender: NSMenuItem) {
         guard let id = menuHighlightId, let raw = sender.representedObject as? String,
               let color = HighlightColor(rawValue: raw) else { return }

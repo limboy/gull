@@ -194,12 +194,11 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     @objc func biggerText(_ sender: Any?) { model.stepFontSize(1) }
     @objc func smallerText(_ sender: Any?) { model.stepFontSize(-1) }
-    @objc func toggleChapterScrollbar(_ sender: Any?) { ReaderSettings.shared.chapterScrollbar.toggle() }
+    @objc func toggleChapterScrollbar(_ sender: Any?) { model.toggleChapterScrollbar() }
     @objc func toggleFullWidth(_ sender: Any?) { model.toggleFullWidth() }
     @objc func togglePaginated(_ sender: Any?) { model.togglePaginated() }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        let settings = ReaderSettings.shared
         switch item.action {
         case #selector(toggleLibrarySidebar(_:)):
             item.title = state.columnVisibility == .detailOnly ? "Show Library" : "Hide Library"
@@ -217,16 +216,16 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSMenu
             item.title = model.visibleBookmarks.isEmpty ? "Add Bookmark" : "Remove Bookmark"
             return model.hasBook
         case #selector(biggerText(_:)), #selector(smallerText(_:)):
-            return !model.isPDF
+            return model.hasBook && !model.isPDF
         case #selector(toggleChapterScrollbar(_:)):
-            item.state = settings.chapterScrollbar ? .on : .off
-            return true
+            item.state = model.layout.chapterScrollbar ? .on : .off
+            return model.hasBook
         case #selector(toggleFullWidth(_:)):
             item.state = model.layout.fullWidth ? .on : .off
-            return !model.isPDF
+            return model.hasBook && !model.isPDF
         case #selector(togglePaginated(_:)):
             item.state = model.layout.paginated ? .on : .off
-            return !model.isPDF
+            return model.hasBook && !model.isPDF
         default:
             return true
         }

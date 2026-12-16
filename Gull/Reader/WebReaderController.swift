@@ -37,7 +37,6 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
         webView.onHighlight = { [weak self] color in self?.model?.highlightSelection(color: color) }
         webView.onRemoveHighlight = { [weak self] id in self?.model?.removeHighlight(id) }
         webView.onSetHighlightColor = { [weak self] id, color in self?.model?.setHighlightColor(id, color) }
-        webView.onEditNote = { [weak self] id in self?.model?.editNote(id) }
         webView.onCopyCitation = { [weak self] in
             guard let self else { return }
             let view = self.webView
@@ -66,19 +65,19 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
         }
     }
 
-    func load(token: String, position: ReadingPosition?, highlights: [Highlight], searchTerms: [String], style: ReadingStyle) {
-        let settings = ReaderSettings.shared
+    func load(token: String, position: ReadingPosition?, highlights: [Highlight], searchTerms: [String], style: ReadingStyle,
+              hideScrollbar: Bool) {
         let positionValue: [String: Any] = position.map(Self.dictionary) ?? [:]
         let config: [String: Any] = [
             "contentURL": ResourceURL.content(token: token),
             "position": positionValue,
             "highlights": highlights.map(Self.dictionary),
             "style": Self.dictionary(style),
-            "hideScrollbar": settings.chapterScrollbar,
+            "hideScrollbar": hideScrollbar,
             "searchTerms": searchTerms,
         ]
         appliedStyle = style
-        appliedHideScrollbar = settings.chapterScrollbar
+        appliedHideScrollbar = hideScrollbar
         if pageReady { call("Gull.load(config)", ["config": config]) } else { pendingLoad = config }
         webView.window?.makeFirstResponder(webView)
     }
@@ -113,17 +112,12 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
 
     func updateHighlight(_ highlight: Highlight) {
         call("Gull.updateHighlight(id, changes)", [
-            "id": highlight.id, "changes": ["color": highlight.style.rawValue, "note": highlight.note ?? ""],
+            "id": highlight.id, "changes": ["color": highlight.style.rawValue],
         ])
     }
 
     func go(to position: ReadingPosition) {
         call("Gull.goToPosition(position)", ["position": Self.dictionary(position)])
-    }
-
-    /// The highlight's first line in the view's coordinates (below the toolbar), for the note popover.
-    func highlightRect(_ id: String, completion: @escaping (CGRect?) -> Void) {
-        evaluate("return Gull.highlightRect(id)", ["id": id]) { completion(Self.rect($0)) }
     }
 
     func snippetAtTop(completion: @escaping (String) -> Void) {
@@ -201,7 +195,6 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
         ]
         if let prefix = highlight.prefix { value["prefix"] = prefix }
         if let suffix = highlight.suffix { value["suffix"] = suffix }
-        if let note = highlight.note { value["note"] = note }
         value["color"] = highlight.style.rawValue
         return value
     }
@@ -214,7 +207,7 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
             start: (dict["start"] as? NSNumber)?.intValue ?? 0, end: (dict["end"] as? NSNumber)?.intValue ?? 0,
             text: dict["text"] as? String ?? "", prefix: dict["prefix"] as? String, suffix: dict["suffix"] as? String,
             createdAt: (dict["createdAt"] as? NSNumber)?.doubleValue ?? Date.now.timeIntervalSince1970 * 1000,
-            note: dict["note"] as? String, color: dict["color"] as? String)
+            color: dict["color"] as? String)
     }
 
     private static func rect(_ value: Any?) -> CGRect? {
@@ -331,14 +324,13 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 }
 
 /// Adds the reader's own items to the context menu — Highlight (with a color
-/// submenu), note, color and removal for an existing highlight, Copy with
+/// submenu), color and removal for an existing highlight, Copy with
 /// Citation, Search in Book — and drops items that make no sense in a reader
 /// (Reload, Back, Forward).
 final class ReaderWebView: WKWebView {
     var onHighlight: ((HighlightColor?) -> Void)?
     var onRemoveHighlight: ((String) -> Void)?
     var onSetHighlightColor: ((String, HighlightColor) -> Void)?
-    var onEditNote: ((String) -> Void)?
     var onCopyCitation: (() -> Void)?
     var onSearch: ((String) -> Void)?
     var onLookUp: ((NSPoint) -> Void)?
@@ -361,7 +353,6 @@ final class ReaderWebView: WKWebView {
         let hasText = hasSelection && !contextText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         var items: [NSMenuItem] = []
         if let id = contextHighlightId, let highlight = highlightLookup?(id) {
-            items.append(menuItem(highlight.hasNote ? "Edit Note…" : "Add Note…", "note.text", #selector(editNoteFromMenu)))
             items.append(HighlightMenus.colorMenu(selected: highlight.style, target: self,
                                                   action: #selector(colorFromMenu(_:))))
             items.append(menuItem("Remove Highlight", "eraser", #selector(removeHighlightFromMenu)))
@@ -389,7 +380,6 @@ final class ReaderWebView: WKWebView {
         if let color = sender.representedObject as? String { onHighlight?(HighlightColor(rawValue: color)) }
     }
     @objc private func removeHighlightFromMenu() { if let id = contextHighlightId { onRemoveHighlight?(id) } }
-    @objc private func editNoteFromMenu() { if let id = contextHighlightId { onEditNote?(id) } }
     @objc private func colorFromMenu(_ sender: NSMenuItem) {
         guard let id = contextHighlightId, let raw = sender.representedObject as? String,
               let color = HighlightColor(rawValue: raw) else { return }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Plain-text ways out for highlights: a Markdown file per book (for Obsidian
-/// and other plain-text notes) and a quotation with its source.
+/// and other plain-text note apps) and a quotation with its source.
 nonisolated enum HighlightExport {
     /// One TOC section's highlights, in reading order.
     struct Group: Equatable, Sendable {
@@ -10,7 +10,7 @@ nonisolated enum HighlightExport {
     }
 
     /// The book's highlights as Markdown: front matter, then a heading per
-    /// section, each highlight a block quote followed by its note.
+    /// section, each highlight a block quote.
     static func markdown(title: String, author: String, groups: [Group], exportedAt: Date = .now) -> String {
         var lines: [String] = ["---"]
         lines.append("title: \(yamlString(title))")
@@ -30,11 +30,6 @@ nonisolated enum HighlightExport {
             for highlight in group.highlights {
                 lines.append("")
                 lines.append(contentsOf: quote(highlight.text))
-                if highlight.hasNote, let note = highlight.note {
-                    lines.append("")
-                    lines.append(contentsOf: note.trimmingCharacters(in: .whitespacesAndNewlines)
-                        .components(separatedBy: .newlines))
-                }
             }
         }
         return lines.joined(separator: "\n") + "\n"

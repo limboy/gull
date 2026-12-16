@@ -269,17 +269,6 @@ mark.reader-highlight.color-underline {
 }
 mark.reader-highlight.color-underline:hover { background-color: var(--code-bg); }
 mark.reader-highlight.flash.flash { background-color: var(--highlight-flash); filter: none; }
-/* A highlight with a note ends in a small dot, like a margin mark. */
-mark.reader-highlight.has-note::after {
-  content: '';
-  display: inline-block;
-  width: 0.36em;
-  height: 0.36em;
-  margin-left: 0.12em;
-  vertical-align: super;
-  border-radius: 50%;
-  background: var(--accent);
-}
 
 mark.search-match {
   background-color: var(--search-match);

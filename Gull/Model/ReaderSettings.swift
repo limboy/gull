@@ -130,7 +130,9 @@ nonisolated struct ReadingStyle: Equatable, Sendable {
     var theme: ReaderTheme
 }
 
-/// Reader preferences shared by every window, persisted in UserDefaults.
+/// Reader preferences shared by every window, persisted in UserDefaults: the
+/// typography every book starts from (Gull › Settings), PDF zoom, and appearance.
+/// Pages, full width and the chapter scrollbar are set per book (`BookSettingsStore`).
 @Observable
 final class ReaderSettings {
     static let shared = ReaderSettings()
@@ -155,10 +157,6 @@ final class ReaderSettings {
     var fontSize: Double { didSet { defaults.set(fontSize, forKey: "fontSize") } }
     var lineHeight: Double { didSet { defaults.set(lineHeight, forKey: "lineHeight") } }
     var paraSpacing: Double { didSet { defaults.set(paraSpacing, forKey: "paraSpacing") } }
-    var fullWidth: Bool { didSet { defaults.set(fullWidth, forKey: "fullWidth") } }
-    /// Reflowable books show as two-page spreads, turned with the arrow keys, instead of scrolling.
-    var paginated: Bool { didSet { defaults.set(paginated, forKey: "paginated") } }
-    var chapterScrollbar: Bool { didSet { defaults.set(chapterScrollbar, forKey: "chapterScrollbar") } }
     var pdfZoom: PDFZoom { didSet { defaults.set(pdfZoom.storageValue, forKey: "pdfZoom") } }
     var appearance: AppearanceMode {
         didSet { defaults.set(appearance.rawValue, forKey: "appearance"); applyAppearance() }
@@ -169,7 +167,7 @@ final class ReaderSettings {
     private init() {
         defaults.register(defaults: [
             "font": ReadingFont.charter.rawValue, "cjkFont": "", "fontSize": 16.0, "lineHeight": 1.8, "paraSpacing": 0.6,
-            "fullWidth": false, "paginated": false, "chapterScrollbar": true, "pdfZoom": "fit-width",
+            "pdfZoom": "fit-width",
             "appearance": AppearanceMode.auto.rawValue, "lightTheme": "paper", "darkTheme": "night",
         ])
         font = defaults.string(forKey: "font").flatMap(Self.validFont) ?? ReadingFont.charter.rawValue
@@ -177,9 +175,6 @@ final class ReaderSettings {
         fontSize = Self.nearest(Self.fontSizes, defaults.double(forKey: "fontSize"))
         lineHeight = Self.nearest(Self.lineHeights, defaults.double(forKey: "lineHeight"))
         paraSpacing = Self.nearest(Self.paragraphSpacings, defaults.double(forKey: "paraSpacing"))
-        fullWidth = defaults.bool(forKey: "fullWidth")
-        paginated = defaults.bool(forKey: "paginated")
-        chapterScrollbar = defaults.bool(forKey: "chapterScrollbar")
         pdfZoom = PDFZoom(storageValue: defaults.string(forKey: "pdfZoom"))
         appearance = AppearanceMode(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .auto
         lightThemeId = defaults.string(forKey: "lightTheme") ?? "paper"
@@ -215,10 +210,9 @@ final class ReaderSettings {
         ReadingFont(rawValue: id) != nil || FontChoice.systemFamily(of: id).map({ !$0.isEmpty }) == true ? id : nil
     }
 
-    /// The global typography, before any book's own overrides.
+    /// The global typography, with the layout defaults, before any book's own settings.
     var layout: BookLayout {
-        BookLayout(font: font, cjkFont: cjkFont, fontSize: fontSize, lineHeight: lineHeight,
-                   paraSpacing: paraSpacing, fullWidth: fullWidth, paginated: paginated)
+        BookLayout(font: font, cjkFont: cjkFont, fontSize: fontSize, lineHeight: lineHeight, paraSpacing: paraSpacing)
     }
 
     static func style(layout: BookLayout, theme: ReaderTheme) -> ReadingStyle {

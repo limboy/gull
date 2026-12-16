@@ -134,7 +134,7 @@ private struct HighlightsPanel: View {
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
-                    .help("Export highlights and notes as Markdown")
+                    .help("Export highlights as Markdown")
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 4)
@@ -164,9 +164,6 @@ private struct HighlightRow: View {
     let model: ReaderModel
     let highlight: Highlight
     @State private var hovered = false
-    @State private var editingNote = false
-    @State private var draft = ""
-    @FocusState private var noteFocused: Bool
 
     private func open() {
         model.openHighlight(highlight)
@@ -177,78 +174,39 @@ private struct HighlightRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
-                HighlightBar(color: highlight.style)
-                VStack(alignment: .leading, spacing: 4) {
-                    Button(action: open) {
+            Button(action: open) {
+                HStack(alignment: .top, spacing: 8) {
+                    HighlightBar(color: highlight.style)
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(highlight.text)
                             .font(.system(size: 13))
                             .underline(highlight.style == .underline, color: Color(nsColor: highlight.style.nsColor))
                             .lineLimit(4)
                             .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                        Text(Date(timeIntervalSince1970: highlight.createdAt / 1000), format: .dateTime.month().day().year().hour().minute())
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
-
-                    if editingNote {
-                        TextField("Add a note", text: $draft, axis: .vertical)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12))
-                            .lineLimit(1...8)
-                            .focused($noteFocused)
-                            .padding(6)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
-                            .onSubmit(commitNote)
-                            .onKeyPress(.escape) {
-                                editingNote = false
-                                return .handled
-                            }
-                            .onChange(of: noteFocused) { _, focused in if !focused { commitNote() } }
-                    } else if highlight.hasNote, let note = highlight.note {
-                        Text(note)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.primary.opacity(0.85))
-                            .lineLimit(6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 6)
-                            .overlay(alignment: .leading) {
-                                Rectangle().fill(Color.secondary.opacity(0.35)).frame(width: 1)
-                            }
-                            .onTapGesture(count: 2, perform: startEditing)
-                    }
-
-                    Text(Date(timeIntervalSince1970: highlight.createdAt / 1000), format: .dateTime.month().day().year().hour().minute())
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
-            VStack(spacing: 6) {
-                Button(action: startEditing) {
-                    Image(systemName: highlight.hasNote ? "note.text" : "note.text.badge.plus")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .help(highlight.hasNote ? "Edit Note" : "Add Note")
-                .accessibilityLabel(highlight.hasNote ? "Edit note" : "Add note")
-                Button(action: delete) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .help("Delete Highlight")
-                .accessibilityLabel("Delete highlight")
+            Button(action: delete) {
+                Image(systemName: "trash")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
-            .opacity(hovered || editingNote ? 1 : 0)
+            .opacity(hovered ? 1 : 0)
+            .help("Delete Highlight")
+            .accessibilityLabel("Delete highlight")
         }
         .padding(.vertical, 4)
         .onHover { hovered = $0 }
         .contextMenu {
             Button("Go to Highlight", action: open)
-            Button(highlight.hasNote ? "Edit Note" : "Add Note", action: startEditing)
             Picker("Color", selection: Binding(
                 get: { highlight.style },
                 set: { model.setHighlightColor(highlight.id, $0) }
@@ -267,18 +225,6 @@ private struct HighlightRow: View {
             Divider()
             Button("Delete Highlight", role: .destructive, action: delete)
         }
-    }
-
-    private func startEditing() {
-        draft = highlight.note ?? ""
-        editingNote = true
-        DispatchQueue.main.async { noteFocused = true }
-    }
-
-    private func commitNote() {
-        guard editingNote else { return }
-        editingNote = false
-        if draft != (highlight.note ?? "") { model.setHighlightNote(highlight.id, draft) }
     }
 }
 

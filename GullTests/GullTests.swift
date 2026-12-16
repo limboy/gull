@@ -259,32 +259,31 @@ import Testing
 }
 
 @Suite struct HighlightLoopTests {
-    private func highlight(_ id: String, _ text: String, note: String? = nil, color: String? = nil) -> Highlight {
+    private func highlight(_ id: String, _ text: String, color: String? = nil) -> Highlight {
         Highlight(id: id, chapterId: "c1", start: 0, end: text.count, text: text, prefix: nil, suffix: nil,
-                  createdAt: 0, note: note, color: color)
+                  createdAt: 0, color: color)
     }
 
-    @Test func olderHighlightsDecodeAsYellowWithoutNotes() throws {
+    @Test func olderHighlightsDecodeAsYellow() throws {
         let json = #"{"id":"a","chapterId":"c1","start":1,"end":4,"text":"abc","createdAt":5}"#
         let decoded = try JSONDecoder().decode(Highlight.self, from: Data(json.utf8))
         #expect(decoded.style == .yellow)
-        #expect(!decoded.hasNote)
         // A color this version doesn't know still loads.
         let future = #"{"id":"a","chapterId":"c1","start":1,"end":4,"text":"abc","createdAt":5,"color":"teal"}"#
         #expect(try JSONDecoder().decode(Highlight.self, from: Data(future.utf8)).style == .yellow)
     }
 
-    @Test func markdownGroupsBySectionWithNotes() {
+    @Test func markdownGroupsBySection() {
         let markdown = HighlightExport.markdown(
             title: "A \"Book\"", author: "Ada Lovelace",
             groups: [
-                .init(title: "Chapter One", highlights: [highlight("1", "First line\nsecond line", note: "My thought\nmore")]),
+                .init(title: "Chapter One", highlights: [highlight("1", "First line\nsecond line")]),
                 .init(title: "", highlights: [highlight("2", "Loose")]),
             ],
             exportedAt: Date(timeIntervalSince1970: 0))
         #expect(markdown.hasPrefix("---\ntitle: \"A \\\"Book\\\"\"\nauthor: \"Ada Lovelace\"\nhighlights: 2\nexported: 1970-01-01\n"))
         #expect(markdown.contains("# A \"Book\"\n\n*Ada Lovelace*"))
-        #expect(markdown.contains("## Chapter One\n\n> First line\n> second line\n\nMy thought\nmore\n"))
+        #expect(markdown.contains("## Chapter One\n\n> First line\n> second line\n\n## Highlights"))
         #expect(markdown.contains("## Highlights\n\n> Loose\n"))
     }
 
@@ -328,15 +327,20 @@ import Testing
 
 @Suite struct BookSettingsTests {
     @Test func overridesApplyOnlyWhereSet() {
-        let global = BookLayout(font: "charter", cjkFont: "", fontSize: 16, lineHeight: 1.8, paraSpacing: 0.6,
-                                fullWidth: false, paginated: false)
+        let global = BookLayout(font: "charter", cjkFont: "", fontSize: 16, lineHeight: 1.8, paraSpacing: 0.6)
+        // Pages, width and the chapter scrollbar have fixed defaults, not global settings.
+        #expect(!global.paginated && !global.fullWidth && global.chapterScrollbar)
         var overrides = LayoutOverrides()
         #expect(global.applying(overrides) == global)
         overrides.fontSize = 19
         overrides.paginated = true
+        overrides.chapterScrollbar = false
         let layout = global.applying(overrides)
-        #expect(layout.fontSize == 19 && layout.paginated)
+        #expect(layout.fontSize == 19 && layout.paginated && !layout.chapterScrollbar)
         #expect(layout.font == "charter" && layout.lineHeight == 1.8)
+        #expect(overrides.hasTypography)
+        overrides.clearTypography()
+        #expect(!overrides.hasTypography && overrides.paginated == true)
         let decoded = try? JSONDecoder().decode(LayoutOverrides.self, from: JSONEncoder().encode(overrides))
         #expect(decoded == overrides)
     }

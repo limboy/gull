@@ -1093,16 +1093,13 @@
 
   const HIGHLIGHT_COLORS = ['yellow', 'green', 'blue', 'pink', 'underline'];
   const colorOf = (h) => HIGHLIGHT_COLORS.includes(h.color) ? h.color : 'yellow';
-  const hasNote = (h) => !!(h.note && h.note.trim());
   const marksFor = (id, root = content) => root.querySelectorAll(`mark.reader-highlight[data-highlight-id="${CSS.escape(id)}"]`);
 
-  /** Gives a highlight's pieces its color, and its last piece the note marker. */
+  /** Gives a highlight's pieces its color. */
   function styleHighlight(h, root = content) {
-    const marks = marksFor(h.id, root);
-    marks.forEach((mark, index) => {
+    for (const mark of marksFor(h.id, root)) {
       for (const color of HIGHLIGHT_COLORS) mark.classList.toggle('color-' + color, color === colorOf(h));
-      mark.classList.toggle('has-note', hasNote(h) && index === marks.length - 1);
-    });
+    }
   }
 
   function wrapHighlight(container, startOffset, endOffset, h) {
@@ -1198,8 +1195,6 @@
       createdAt,
       color: HIGHLIGHT_COLORS.includes(color) ? color : (overlapping[0] ? colorOf(overlapping[0]) : 'yellow'),
     };
-    const notes = overlapping.filter(hasNote).map(h => h.note.trim());
-    if (notes.length > 0) highlight.note = notes.join('\n\n');
     highlights.push(highlight);
     wrapHighlight(section, start, end, highlight);
     window.getSelection().removeAllRanges();
@@ -1212,20 +1207,12 @@
     unwrapHighlight(id);
   }
 
-  /** Updates a highlight's color or note (the note only toggles its marker). */
+  /** Updates a highlight's color. */
   function updateHighlight(id, changes) {
     const h = highlights.find(item => item.id === id);
     if (!h) return;
     Object.assign(h, changes);
     styleHighlight(h);
-  }
-
-  /** Where a highlight's first piece is, in viewport coordinates, for the note popover. */
-  function highlightRect(id) {
-    const mark = marksFor(id)[0];
-    if (!mark) return null;
-    const rect = Array.from(mark.getClientRects()).find(r => r.width > 0) || mark.getBoundingClientRect();
-    return rectOf(rect);
   }
 
   function jumpToHighlight(id, chapterId) {
@@ -1322,7 +1309,6 @@
     highlightSelection,
     removeHighlight,
     updateHighlight,
-    highlightRect,
     jumpToHighlight,
     currentPosition,
     goToPosition,

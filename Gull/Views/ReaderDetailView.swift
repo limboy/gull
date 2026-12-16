@@ -20,11 +20,11 @@ struct ReaderDetailView: View {
     private var theme: ReaderTheme { settings.theme(dark: colorScheme == .dark) }
 
     private var settingsKey: SettingsKey {
-        SettingsKey(style: model.readingStyle(theme: theme), chapterScrollbar: settings.chapterScrollbar, zoom: settings.pdfZoom)
+        SettingsKey(style: model.readingStyle(theme: theme), chapterScrollbar: model.layout.chapterScrollbar, zoom: settings.pdfZoom)
     }
 
     private var showsScrollbar: Bool {
-        settings.chapterScrollbar && model.hasBook && !model.scrollMap.segments.isEmpty
+        model.layout.chapterScrollbar && model.hasBook && !model.scrollMap.segments.isEmpty
     }
 
     /// The width the chapter scrollbar takes at the trailing edge (bar, plus padding either side).
@@ -38,7 +38,6 @@ struct ReaderDetailView: View {
             // Inside the safe area: with `obscuredContentInsets`, WebKit's client
             // coordinates start below the toolbar too.
             .overlay { FootnoteOverlay(model: model) }
-            .overlay { NoteEditorOverlay(model: model) }
             .overlay(alignment: .bottom) {
                 if model.showsNavigationHint && model.hasBook {
                     NavigationHint(model: model)
@@ -104,7 +103,7 @@ struct ReaderDetailView: View {
     /// chapters are known, so the page doesn't shift when they arrive.
     private var coveredInsets: EdgeInsets {
         EdgeInsets(top: toolbarHeight, leading: 0, bottom: 0,
-                   trailing: settings.chapterScrollbar ? Self.scrollbarWidth : 0)
+                   trailing: model.layout.chapterScrollbar ? Self.scrollbarWidth : 0)
     }
 }
 
@@ -191,86 +190,9 @@ private struct FootnoteOverlay: View {
     }
 }
 
-// MARK: - Notes
+// MARK: - Highlights
 
-/// The note editor, a popover on the highlight being annotated.
-private struct NoteEditorOverlay: View {
-    @Bindable var model: ReaderModel
-
-    var body: some View {
-        GeometryReader { _ in
-            if let editor = model.noteEditor {
-                Color.clear
-                    .frame(width: max(editor.rect.width, 1), height: max(editor.rect.height, 1))
-                    .popover(isPresented: Binding(
-                        get: { model.noteEditor?.id == editor.id },
-                        set: { if !$0, model.noteEditor?.id == editor.id { model.noteEditor = nil } }
-                    ), arrowEdge: .bottom) {
-                        NoteEditor(model: model, highlightId: editor.highlightId)
-                    }
-                    .position(x: editor.rect.midX, y: editor.rect.midY)
-            }
-        }
-        .allowsHitTesting(model.noteEditor != nil)
-    }
-}
-
-/// Edits one highlight's note. It saves as it closes, and the note stays empty
-/// (no marker in the page) if nothing was written.
-private struct NoteEditor: View {
-    let model: ReaderModel
-    let highlightId: String
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        let highlight = model.highlight(highlightId)
-        VStack(alignment: .leading, spacing: 10) {
-            if let highlight {
-                HStack(alignment: .top, spacing: 8) {
-                    HighlightBar(color: highlight.style)
-                    Text(highlight.text)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            TextEditor(text: $text)
-                .font(.system(size: 13))
-                .scrollContentBackground(.hidden)
-                .focused($focused)
-                .frame(minHeight: 90, maxHeight: 220)
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
-                .overlay(alignment: .topLeading) {
-                    if text.isEmpty {
-                        Text("Add a note")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .allowsHitTesting(false)
-                    }
-                }
-            HStack {
-                Text("⌘↩ to save").font(.caption).foregroundStyle(.tertiary)
-                Spacer()
-                Button("Done") { model.noteEditor = nil }
-                    .keyboardShortcut(.return, modifiers: .command)
-            }
-        }
-        .padding(14)
-        .frame(width: 320)
-        .onAppear {
-            text = highlight?.note ?? ""
-            focused = true
-        }
-        .onDisappear { model.setHighlightNote(highlightId, text) }
-    }
-}
-
-/// The colored stripe beside a highlight's text in lists and popovers.
+/// The colored stripe beside a highlight's text in lists.
 struct HighlightBar: View {
     let color: HighlightColor
 

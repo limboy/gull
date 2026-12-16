@@ -13,14 +13,11 @@ nonisolated struct Highlight: Codable, Hashable, Identifiable, Sendable {
     var prefix: String?
     var suffix: String?
     var createdAt: Double
-    /// The reader's own note on the passage, if any.
-    var note: String?
     /// A `HighlightColor` raw value; nil (older highlights) is yellow. Kept as a
     /// string so a color from a newer version doesn't fail the whole file.
     var color: String?
 
     var style: HighlightColor { color.flatMap(HighlightColor.init(rawValue:)) ?? .yellow }
-    var hasNote: Bool { !(note ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
 /// The few ways a passage can be marked: four tints and an underline.
@@ -86,29 +83,14 @@ final class HighlightStore {
     }
 
     func add(_ highlight: Highlight, replacing removedIds: [String] = [], key: String) {
-        let existing = byBook[key] ?? []
-        var merged = highlight
-        // Merging keeps what the reader wrote on the highlights it swallowed.
-        let removed = existing.filter { removedIds.contains($0.id) }.sorted { $0.start < $1.start }
-        let notes = ([merged.note] + removed.map(\.note)).compactMap { $0 }
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        merged.note = notes.isEmpty ? nil : Array(NSOrderedSet(array: notes)).compactMap { $0 as? String }
-            .joined(separator: "\n\n")
-        var list = existing.filter { !removedIds.contains($0.id) }
-        list.append(merged)
+        var list = (byBook[key] ?? []).filter { !removedIds.contains($0.id) }
+        list.append(highlight)
         byBook[key] = list
         saver.schedule()
     }
 
     func highlight(_ id: String, key: String) -> Highlight? {
         byBook[key]?.first { $0.id == id }
-    }
-
-    func setNote(_ note: String, for id: String, key: String) {
-        guard let index = byBook[key]?.firstIndex(where: { $0.id == id }) else { return }
-        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        byBook[key]?[index].note = trimmed.isEmpty ? nil : trimmed
-        saver.schedule()
     }
 
     func setColor(_ color: HighlightColor, for id: String, key: String) {

@@ -2,9 +2,10 @@ import AppKit
 import CoreText
 import Observation
 
-/// The typography settings one book can override. Each nil field follows the
-/// global setting; a book whose overrides exist (even all nil) uses "This
-/// Book Only" mode, so later edits from the menu land here.
+/// What one book sets for itself in the toolbar's reading menu. Typography
+/// fields left nil follow the global settings (Gull › Settings); the layout
+/// fields (pages, width, chapter scrollbar) belong to books alone and fall
+/// back to fixed defaults.
 nonisolated struct LayoutOverrides: Codable, Equatable, Sendable {
     var font: String?
     var cjkFont: String?
@@ -13,19 +14,34 @@ nonisolated struct LayoutOverrides: Codable, Equatable, Sendable {
     var paraSpacing: Double?
     var fullWidth: Bool?
     var paginated: Bool?
+    var chapterScrollbar: Bool?
 
     var isEmpty: Bool { self == LayoutOverrides() }
+
+    /// Whether the book overrides any of the global typography.
+    var hasTypography: Bool {
+        font != nil || cjkFont != nil || fontSize != nil || lineHeight != nil || paraSpacing != nil
+    }
+
+    mutating func clearTypography() {
+        font = nil
+        cjkFont = nil
+        fontSize = nil
+        lineHeight = nil
+        paraSpacing = nil
+    }
 }
 
-/// The values that shape reflowable text, resolved for one book.
+/// The values that shape a book, resolved: global typography, then the book's own.
 nonisolated struct BookLayout: Equatable, Sendable {
     var font: String
     var cjkFont: String
     var fontSize: Double
     var lineHeight: Double
     var paraSpacing: Double
-    var fullWidth: Bool
-    var paginated: Bool
+    var fullWidth = false
+    var paginated = false
+    var chapterScrollbar = true
 
     func applying(_ overrides: LayoutOverrides?) -> BookLayout {
         guard let overrides else { return self }
@@ -37,12 +53,14 @@ nonisolated struct BookLayout: Equatable, Sendable {
         if let value = overrides.paraSpacing { layout.paraSpacing = value }
         if let value = overrides.fullWidth { layout.fullWidth = value }
         if let value = overrides.paginated { layout.paginated = value }
+        if let value = overrides.chapterScrollbar { layout.chapterScrollbar = value }
         return layout
     }
 }
 
-/// Per-book typography overrides, stored as differences from the global
-/// settings and keyed like highlights (publication identifier, else path).
+/// Each book's own settings, stored as differences from the global settings
+/// (and the layout defaults), keyed like highlights (publication identifier,
+/// else path). A book with no differences has no entry.
 @Observable
 final class BookSettingsStore {
     static let shared = BookSettingsStore()
@@ -59,18 +77,11 @@ final class BookSettingsStore {
 
     func overrides(for key: String) -> LayoutOverrides? { key.isEmpty ? nil : byBook[key] }
 
-    func isEnabled(for key: String) -> Bool { overrides(for: key) != nil }
-
-    func setEnabled(_ enabled: Bool, for key: String) {
-        guard !key.isEmpty, enabled != isEnabled(for: key) else { return }
-        byBook[key] = enabled ? LayoutOverrides() : nil
-        saver.schedule()
-    }
-
     func update(_ key: String, _ change: (inout LayoutOverrides) -> Void) {
-        guard !key.isEmpty, var value = byBook[key] else { return }
+        guard !key.isEmpty else { return }
+        var value = byBook[key] ?? LayoutOverrides()
         change(&value)
-        byBook[key] = value
+        byBook[key] = value.isEmpty ? nil : value
         saver.schedule()
     }
 
@@ -141,6 +152,11 @@ enum SystemFonts {
         }
         return families.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }()
+
+    /// How a CJK font choice reads in menus.
+    static func cjkLabel(for id: String) -> String {
+        FontChoice.systemFamily(of: id).map(displayName) ?? "Automatic"
+    }
 
     /// A family's name in the user's language ("Songti SC" reads "宋体-简" in Chinese).
     static func displayName(_ family: String) -> String {
