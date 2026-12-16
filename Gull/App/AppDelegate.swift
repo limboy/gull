@@ -201,7 +201,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSMenu
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(toggleLibrarySidebar(_:)):
-            item.title = state.columnVisibility == .detailOnly ? "Show Library" : "Hide Library"
+            item.title = state.columnVisibility == .detailOnly ? "Show library" : "Hide library"
             return kind == .library
         case #selector(addBookFolder(_:)):
             return kind == .library
@@ -213,7 +213,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSMenu
         case #selector(goForward(_:)):
             return model.canGoForward
         case #selector(toggleBookmark(_:)):
-            item.title = model.visibleBookmarks.isEmpty ? "Add Bookmark" : "Remove Bookmark"
+            item.title = model.visibleBookmarks.isEmpty ? "Add bookmark" : "Remove bookmark"
             return model.hasBook
         case #selector(biggerText(_:)), #selector(smallerText(_:)):
             return model.hasBook && !model.isPDF

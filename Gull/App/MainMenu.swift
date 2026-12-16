@@ -37,7 +37,7 @@ enum MainMenu {
     private static func appMenu() -> NSMenu {
         let menu = NSMenu(title: "Gull")
         menu.addItem(item("About Gull", #selector(AboutWindowController.show(_:)), target: AboutWindowController.shared))
-        menu.addItem(item("Check for Updates…", #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+        menu.addItem(item("Check for updates…", #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
                           target: AppUpdater.shared.menuTarget))
         menu.addItem(.separator())
         menu.addItem(item("Settings…", #selector(SettingsWindowController.show(_:)), ",",
@@ -49,8 +49,8 @@ enum MainMenu {
         menu.addItem(services)
         menu.addItem(.separator())
         menu.addItem(item("Hide Gull", #selector(NSApplication.hide(_:)), "h"))
-        menu.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
-        menu.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:))))
+        menu.addItem(item("Hide others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
+        menu.addItem(item("Show all", #selector(NSApplication.unhideAllApplications(_:))))
         menu.addItem(.separator())
         menu.addItem(item("Quit Gull", #selector(NSApplication.terminate(_:)), "q"))
         return menu
@@ -59,11 +59,11 @@ enum MainMenu {
     private static func fileMenu() -> NSMenu {
         let menu = NSMenu(title: "File")
         menu.addItem(item("Open…", #selector(AppDelegate.openDocument(_:)), "o", target: AppDelegate.shared))
-        let recent = NSMenu(title: "Open Recent")
+        let recent = NSMenu(title: "Open recent")
         recent.delegate = RecentBooksMenu.shared
         menu.addItem(submenu(recent))
-        menu.addItem(item("Add Book Folder…", #selector(ReaderWindowController.addBookFolder(_:)), "o", [.command, .shift]))
-        menu.addItem(item("Show Library", #selector(AppDelegate.showLibrary(_:)), "l", [.command, .shift],
+        menu.addItem(item("Add book folder…", #selector(ReaderWindowController.addBookFolder(_:)), "o", [.command, .shift]))
+        menu.addItem(item("Show library", #selector(AppDelegate.showLibrary(_:)), "l", [.command, .shift],
                           target: AppDelegate.shared))
         menu.addItem(.separator())
         menu.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
@@ -78,30 +78,30 @@ enum MainMenu {
         menu.addItem(item("Cut", #selector(NSText.cut(_:)), "x"))
         menu.addItem(item("Copy", #selector(NSText.copy(_:)), "c"))
         menu.addItem(item("Paste", #selector(NSText.paste(_:)), "v"))
-        menu.addItem(item("Select All", #selector(NSText.selectAll(_:)), "a"))
+        menu.addItem(item("Select all", #selector(NSText.selectAll(_:)), "a"))
         menu.addItem(.separator())
-        menu.addItem(item("Highlight Selection", #selector(ReaderWindowController.highlightSelectionCommand(_:)), "h", [.command, .control]))
-        menu.addItem(item("Look Up", #selector(ReaderWindowController.lookUpSelectionCommand(_:)), "d", [.command, .control]))
-        menu.addItem(item("Find in Book", #selector(ReaderWindowController.findInBook(_:)), "f"))
+        menu.addItem(item("Highlight selection", #selector(ReaderWindowController.highlightSelectionCommand(_:)), "h", [.command, .control]))
+        menu.addItem(item("Look up", #selector(ReaderWindowController.lookUpSelectionCommand(_:)), "d", [.command, .control]))
+        menu.addItem(item("Find in book", #selector(ReaderWindowController.findInBook(_:)), "f"))
         return menu
     }
 
     private static func viewMenu() -> NSMenu {
         let menu = NSMenu(title: "View")
-        menu.addItem(item("Hide Library", #selector(ReaderWindowController.toggleLibrarySidebar(_:)), "s", [.command, .control]))
+        menu.addItem(item("Hide library", #selector(ReaderWindowController.toggleLibrarySidebar(_:)), "s", [.command, .control]))
         menu.addItem(.separator())
         menu.addItem(item("Contents", #selector(ReaderWindowController.showContents(_:)), "1", [.command, .option]))
         menu.addItem(item("Highlights", #selector(ReaderWindowController.showHighlights(_:)), "2", [.command, .option]))
         menu.addItem(item("Search", #selector(ReaderWindowController.findInBook(_:)), "3", [.command, .option]))
         menu.addItem(item("Bookmarks", #selector(ReaderWindowController.showBookmarks(_:)), "4", [.command, .option]))
         menu.addItem(.separator())
-        menu.addItem(item("Bigger Text", #selector(ReaderWindowController.biggerText(_:)), "+"))
-        menu.addItem(item("Smaller Text", #selector(ReaderWindowController.smallerText(_:)), "-"))
+        menu.addItem(item("Bigger text", #selector(ReaderWindowController.biggerText(_:)), "+"))
+        menu.addItem(item("Smaller text", #selector(ReaderWindowController.smallerText(_:)), "-"))
         menu.addItem(item("Paginated", #selector(ReaderWindowController.togglePaginated(_:)), "p", [.command, .control]))
-        menu.addItem(item("Full Width", #selector(ReaderWindowController.toggleFullWidth(_:))))
-        menu.addItem(item("Chapter Scrollbar", #selector(ReaderWindowController.toggleChapterScrollbar(_:))))
+        menu.addItem(item("Full width", #selector(ReaderWindowController.toggleFullWidth(_:))))
+        menu.addItem(item("Chapter scrollbar", #selector(ReaderWindowController.toggleChapterScrollbar(_:))))
         menu.addItem(.separator())
-        menu.addItem(item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
+        menu.addItem(item("Enter full screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
         return menu
     }
 
@@ -110,7 +110,7 @@ enum MainMenu {
         menu.addItem(item("Back", #selector(ReaderWindowController.goBack(_:)), "["))
         menu.addItem(item("Forward", #selector(ReaderWindowController.goForward(_:)), "]"))
         menu.addItem(.separator())
-        menu.addItem(item("Add Bookmark", #selector(ReaderWindowController.toggleBookmark(_:)), "b"))
+        menu.addItem(item("Add bookmark", #selector(ReaderWindowController.toggleBookmark(_:)), "b"))
         return menu
     }
 
@@ -119,7 +119,7 @@ enum MainMenu {
         menu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
         menu.addItem(item("Zoom", #selector(NSWindow.performZoom(_:))))
         menu.addItem(.separator())
-        menu.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), target: NSApp))
+        menu.addItem(item("Bring all to front", #selector(NSApplication.arrangeInFront(_:)), target: NSApp))
         return menu
     }
 }
@@ -145,7 +145,7 @@ final class RecentBooksMenu: NSObject, NSMenuDelegate {
             menu.addItem(item)
         }
         if !urls.isEmpty { menu.addItem(.separator()) }
-        let clear = NSMenuItem(title: "Clear Menu", action: urls.isEmpty ? nil : #selector(clear(_:)), keyEquivalent: "")
+        let clear = NSMenuItem(title: "Clear menu", action: urls.isEmpty ? nil : #selector(clear(_:)), keyEquivalent: "")
         clear.target = self
         menu.addItem(clear)
     }

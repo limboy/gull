@@ -99,8 +99,8 @@ final class LibraryStore {
     /// Shows the folder picker and adds the chosen folder.
     func addFolderFromPanel(window: NSWindow?) {
         let panel = NSOpenPanel()
-        panel.title = "Add Book Folder"
-        panel.prompt = "Add Folder"
+        panel.title = "Add book folder"
+        panel.prompt = "Add folder"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true

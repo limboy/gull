@@ -49,11 +49,11 @@ struct LibrarySidebar: View {
         .overlay {
             if library.folders.isEmpty, library.books.isEmpty {
                 ContentUnavailableView {
-                    Label("No Book Folders", systemImage: "books.vertical")
+                    Label("No book folders", systemImage: "books.vertical")
                 } description: {
                     Text("Add a folder of EPUB, Kindle, or PDF books, or drag one here from Finder.")
                 } actions: {
-                    Button("Add Book Folder…") { library.addFolderFromPanel(window: NSApp.keyWindow) }
+                    Button("Add book folder…") { library.addFolderFromPanel(window: NSApp.keyWindow) }
                 }
             }
         }
@@ -137,11 +137,11 @@ private struct FolderLabel: View {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: section.path)])
                 }
                 Divider()
-                Button("Expand All") { library.setTreeCollapsed(section.path, false) }
-                Button("Collapse All") { library.setTreeCollapsed(section.path, true) }
+                Button("Expand all") { library.setTreeCollapsed(section.path, false) }
+                Button("Collapse all") { library.setTreeCollapsed(section.path, true) }
                 if section.depth == 0 {
                     Divider()
-                    Button("Remove from Sidebar") { library.removeFolder(section.path) }
+                    Button("Remove from sidebar") { library.removeFolder(section.path) }
                 }
             }
     }
@@ -173,10 +173,10 @@ struct BookRow: View {
         .tag(book.filePath)
         .contextMenu {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([book.url]) }
-            Button("Open in New Window") { AppDelegate.shared.openBook(book.url) }
+            Button("Open in new window") { AppDelegate.shared.openBook(book.url) }
             Divider()
             Toggle("Pin", isOn: Binding(get: { book.pinned }, set: { _ in togglePin(book.filePath) }))
-            Toggle("Mark as Finished", isOn: Binding(get: { book.finished }, set: { _ in library.toggleFinished(book.filePath) }))
+            Toggle("Mark as finished", isOn: Binding(get: { book.finished }, set: { _ in library.toggleFinished(book.filePath) }))
         }
     }
 }
@@ -225,7 +225,7 @@ private struct SidebarBottomBar: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .help("Add Book Folder")
+            .help("Add book folder")
 
             SortMenu()
 
@@ -242,7 +242,7 @@ private struct SidebarBottomBar: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .help("Clear Filter")
+                    .help("Clear filter")
                 }
             }
             .padding(.horizontal, 12)
@@ -259,9 +259,9 @@ private struct SortMenu: View {
 
     var body: some View {
         Menu {
-            Picker("Sort By", selection: $library.sort.key) {
+            Picker("Sort by", selection: $library.sort.key) {
                 Text("Name").tag(SortOptions.Key.name)
-                Text("Date Created").tag(SortOptions.Key.created)
+                Text("Date created").tag(SortOptions.Key.created)
             }
             .pickerStyle(.inline)
             Picker("Order", selection: $library.sort.direction) {
@@ -270,7 +270,7 @@ private struct SortMenu: View {
             }
             .pickerStyle(.inline)
             Divider()
-            Toggle("Folders First", isOn: $library.sort.foldersFirst)
+            Toggle("Folders first", isOn: $library.sort.foldersFirst)
         } label: {
             Image(systemName: "arrow.up.arrow.down")
                 .frame(width: SidebarBottomBar.controlHeight, height: SidebarBottomBar.controlHeight)
@@ -281,6 +281,6 @@ private struct SortMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .glassEffect(.regular.interactive(), in: .circle)
-        .help("Sort Books")
+        .help("Sort books")
     }
 }

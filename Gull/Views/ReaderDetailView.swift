@@ -72,7 +72,7 @@ struct ReaderDetailView: View {
         switch model.phase {
         case .empty:
             Placeholder {
-                Message(title: "No Book Open", systemImage: "book.closed",
+                Message(title: "No book open", systemImage: "book.closed",
                         description: model.isStandalone
                             ? "This book is no longer available."
                             : "Choose a book from the sidebar, or open one with ⌘O.")
@@ -93,7 +93,7 @@ struct ReaderDetailView: View {
                 }
         case .failed(let message):
             Placeholder {
-                Message(title: "Couldn’t Open Book", systemImage: "exclamationmark.triangle", description: message)
+                Message(title: "Couldn’t open book", systemImage: "exclamationmark.triangle", description: message)
             }
         }
     }
@@ -217,7 +217,7 @@ private struct NavigationHint: View {
                     .contentShape(Capsule())
             }
             .disabled(!model.canGoBack)
-            .help("Go Back (⌘[)")
+            .help("Go back (⌘[)")
             Divider().frame(height: 14)
             Button { model.goForward() } label: {
                 Label("Forward", systemImage: "chevron.forward")
@@ -226,7 +226,7 @@ private struct NavigationHint: View {
                     .contentShape(Capsule())
             }
             .disabled(!model.canGoForward)
-            .help("Go Forward (⌘])")
+            .help("Go forward (⌘])")
         }
         .buttonStyle(.plain)
         .font(.system(size: 12, weight: .medium))
@@ -262,7 +262,7 @@ private struct BookmarkRibbon: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help("Remove Bookmark (⌘B)")
+        .help("Remove bookmark (⌘B)")
         .accessibilityLabel("Remove bookmark")
     }
 }

@@ -200,13 +200,13 @@ private struct HighlightRow: View {
             }
             .buttonStyle(.borderless)
             .opacity(hovered ? 1 : 0)
-            .help("Delete Highlight")
+            .help("Delete highlight")
             .accessibilityLabel("Delete highlight")
         }
         .padding(.vertical, 4)
         .onHover { hovered = $0 }
         .contextMenu {
-            Button("Go to Highlight", action: open)
+            Button("Go to highlight", action: open)
             Picker("Color", selection: Binding(
                 get: { highlight.style },
                 set: { model.setHighlightColor(highlight.id, $0) }
@@ -217,13 +217,13 @@ private struct HighlightRow: View {
                 }
             }
             Divider()
-            Button("Copy Text") {
+            Button("Copy text") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(highlight.text, forType: .string)
             }
-            Button("Copy with Citation") { model.copyWithCitation(highlight) }
+            Button("Copy with citation") { model.copyWithCitation(highlight) }
             Divider()
-            Button("Delete Highlight", role: .destructive, action: delete)
+            Button("Delete highlight", role: .destructive, action: delete)
         }
     }
 }
@@ -248,7 +248,7 @@ private struct BookmarksPanel: View {
                     Button {
                         model.toggleBookmark()
                     } label: {
-                        Label(marked ? "Remove Bookmark" : "Bookmark This Page",
+                        Label(marked ? "Remove bookmark" : "Bookmark this page",
                               systemImage: marked ? "bookmark.slash" : "bookmark")
                             .labelStyle(.titleAndIcon)
                             .font(.caption)
@@ -320,15 +320,15 @@ private struct BookmarkRow: View {
             }
             .buttonStyle(.borderless)
             .opacity(hovered ? 1 : 0)
-            .help("Delete Bookmark")
+            .help("Delete bookmark")
             .accessibilityLabel("Delete bookmark")
         }
         .padding(.vertical, 4)
         .onHover { hovered = $0 }
         .contextMenu {
-            Button("Go to Bookmark", action: open)
+            Button("Go to bookmark", action: open)
             Divider()
-            Button("Delete Bookmark", role: .destructive, action: delete)
+            Button("Delete bookmark", role: .destructive, action: delete)
         }
     }
 }
@@ -343,7 +343,7 @@ private struct SearchPanel: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search in Book", text: $model.searchQuery)
+                TextField("Search in book", text: $model.searchQuery)
                     .textFieldStyle(.plain)
                     .focused($focused)
                     .onSubmit { if let first = model.searchResults.first { model.openSearchResult(first) } }

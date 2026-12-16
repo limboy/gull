@@ -11,7 +11,7 @@ nonisolated enum ReadingFont: String, CaseIterable, Identifiable, Codable, Senda
         case .inter: "Inter"
         case .charter: "Charter"
         case .monospace: "Monospace"
-        case .systemSans: "System Sans"
+        case .systemSans: "System sans"
         case .openSans: "Open Sans"
         }
     }
@@ -36,8 +36,8 @@ nonisolated enum PDFZoom: Hashable, Sendable {
     case fitWidth, fitPage, scale(Double)
 
     static let options: [ReadingOption<PDFZoom>] = [
-        .init(label: "Fit Width", value: .fitWidth),
-        .init(label: "Fit Page", value: .fitPage),
+        .init(label: "Fit width", value: .fitWidth),
+        .init(label: "Fit page", value: .fitPage),
         .init(label: "100%", value: .scale(1)),
         .init(label: "125%", value: .scale(1.25)),
         .init(label: "150%", value: .scale(1.5)),
@@ -139,7 +139,7 @@ final class ReaderSettings {
 
     static let fontSizes: [ReadingOption<Double>] = [
         .init(label: "Small", value: 13), .init(label: "Normal", value: 16),
-        .init(label: "Large", value: 19), .init(label: "Extra Large", value: 22),
+        .init(label: "Large", value: 19), .init(label: "Extra large", value: 22),
     ]
     static let lineHeights: [ReadingOption<Double>] = [
         .init(label: "Compact", value: 1.4), .init(label: "Normal", value: 1.8), .init(label: "Relaxed", value: 2.2),
@@ -150,10 +150,11 @@ final class ReaderSettings {
 
     private let defaults = UserDefaults.standard
 
-    /// A `ReadingFont` raw value, or `system:<family>` for an installed font (see `FontChoice`).
+    /// The default font, a `ReadingFont` raw value.
     var font: String { didSet { defaults.set(font, forKey: "font") } }
-    /// A `system:<family>` font for Chinese and Japanese text, or "" to let WebKit choose.
-    var cjkFont: String { didSet { defaults.set(cjkFont, forKey: "cjkFont") } }
+    /// The fallback font for characters the default lacks (Chinese, Japanese): a
+    /// `system:<family>` value, or "" to let WebKit choose (see `FontChoice`).
+    var fallbackFont: String { didSet { defaults.set(fallbackFont, forKey: "fallbackFont") } }
     var fontSize: Double { didSet { defaults.set(fontSize, forKey: "fontSize") } }
     var lineHeight: Double { didSet { defaults.set(lineHeight, forKey: "lineHeight") } }
     var paraSpacing: Double { didSet { defaults.set(paraSpacing, forKey: "paraSpacing") } }
@@ -166,12 +167,12 @@ final class ReaderSettings {
 
     private init() {
         defaults.register(defaults: [
-            "font": ReadingFont.charter.rawValue, "cjkFont": "", "fontSize": 16.0, "lineHeight": 1.8, "paraSpacing": 0.6,
+            "font": ReadingFont.charter.rawValue, "fallbackFont": "", "fontSize": 16.0, "lineHeight": 1.8, "paraSpacing": 0.6,
             "pdfZoom": "fit-width",
             "appearance": AppearanceMode.auto.rawValue, "lightTheme": "paper", "darkTheme": "night",
         ])
-        font = defaults.string(forKey: "font").flatMap(Self.validFont) ?? ReadingFont.charter.rawValue
-        cjkFont = defaults.string(forKey: "cjkFont").flatMap { FontChoice.systemFamily(of: $0) == nil ? nil : $0 } ?? ""
+        font = defaults.string(forKey: "font").flatMap { ReadingFont(rawValue: $0)?.rawValue } ?? ReadingFont.charter.rawValue
+        fallbackFont = defaults.string(forKey: "fallbackFont").flatMap { FontChoice.systemFamily(of: $0) == nil ? nil : $0 } ?? ""
         fontSize = Self.nearest(Self.fontSizes, defaults.double(forKey: "fontSize"))
         lineHeight = Self.nearest(Self.lineHeights, defaults.double(forKey: "lineHeight"))
         paraSpacing = Self.nearest(Self.paragraphSpacings, defaults.double(forKey: "paraSpacing"))
@@ -206,17 +207,13 @@ final class ReaderSettings {
         options.min { abs($0.value - value) < abs($1.value - value) }?.value ?? options[0].value
     }
 
-    private static func validFont(_ id: String) -> String? {
-        ReadingFont(rawValue: id) != nil || FontChoice.systemFamily(of: id).map({ !$0.isEmpty }) == true ? id : nil
-    }
-
     /// The global typography, with the layout defaults, before any book's own settings.
     var layout: BookLayout {
-        BookLayout(font: font, cjkFont: cjkFont, fontSize: fontSize, lineHeight: lineHeight, paraSpacing: paraSpacing)
+        BookLayout(font: font, fallbackFont: fallbackFont, fontSize: fontSize, lineHeight: lineHeight, paraSpacing: paraSpacing)
     }
 
     static func style(layout: BookLayout, theme: ReaderTheme) -> ReadingStyle {
-        ReadingStyle(fontFamily: FontChoice.cssFamily(font: layout.font, cjk: layout.cjkFont),
+        ReadingStyle(fontFamily: FontChoice.cssFamily(font: layout.font, fallback: layout.fallbackFont),
                      fontSize: layout.fontSize, lineHeight: layout.lineHeight, paraSpacing: layout.paraSpacing,
                      fullWidth: layout.fullWidth, paginated: layout.paginated, theme: theme)
     }

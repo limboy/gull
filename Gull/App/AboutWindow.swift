@@ -139,9 +139,9 @@ private struct LicenseCard: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    LinkButton("Read License", systemImage: "doc.text",
+                    LinkButton("Read license", systemImage: "doc.text",
                                url: "https://github.com/limboy/gull/blob/main/LICENSE")
-                    LinkButton("Source Code", systemImage: "chevron.left.forwardslash.chevron.right",
+                    LinkButton("Source code", systemImage: "chevron.left.forwardslash.chevron.right",
                                url: "https://github.com/limboy/gull")
                 }
             }

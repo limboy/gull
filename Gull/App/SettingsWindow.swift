@@ -44,15 +44,15 @@ private struct SettingsView: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            section("Light Theme") {
+            section("Light theme") {
                 ThemeRow(themes: ReaderTheme.light, selection: $settings.lightThemeId)
             }
-            section("Dark Theme") {
+            section("Dark theme") {
                 ThemeRow(themes: ReaderTheme.dark, selection: $settings.darkThemeId)
             }
             section("Typography") {
                 TypographySettings(settings: settings)
-                Text("Books use these unless you change them for a book in its Reading Settings.")
+                Text("Books use these unless you change them for a book in its reading settings.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -69,52 +69,45 @@ private struct SettingsView: View {
     }
 }
 
-/// The default font, CJK font, size, line height and paragraph spacing.
+/// The default font, fallback font, size, line height and paragraph spacing.
 private struct TypographySettings: View {
     @Bindable var settings: ReaderSettings
 
     var body: some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 10) {
             GridRow {
-                label("Font:")
-                Menu(FontChoice.label(for: settings.font)) {
-                    Picker("Font", selection: $settings.font) {
-                        ForEach(ReadingFont.allCases) { Text($0.label).tag($0.rawValue) }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                    Divider()
-                    Picker("Chinese & Japanese Fonts", selection: $settings.font) {
-                        ForEach(SystemFonts.cjk, id: \.self) {
-                            Text(SystemFonts.displayName($0)).tag(FontChoice.id(forSystemFamily: $0))
-                        }
-                    }
-                    Picker("All Fonts", selection: $settings.font) {
-                        ForEach(SystemFonts.all, id: \.self) { Text($0).tag(FontChoice.id(forSystemFamily: $0)) }
-                    }
+                label("Default font:")
+                Picker("Default font", selection: $settings.font) {
+                    ForEach(ReadingFont.allCases) { Text($0.label).tag($0.rawValue) }
                 }
+                .labelsHidden()
                 .fixedSize()
                 .gridColumnAlignment(.leading)
             }
             GridRow {
-                label("Chinese & Japanese:")
-                Picker("Chinese & Japanese", selection: $settings.cjkFont) {
-                    Text("Automatic").tag(FontChoice.automaticCJK)
-                    Divider()
-                    ForEach(SystemFonts.cjk, id: \.self) {
-                        Text(SystemFonts.displayName($0)).tag(FontChoice.id(forSystemFamily: $0))
+                label("Fallback font:")
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("Fallback font", selection: $settings.fallbackFont) {
+                        Text("Automatic").tag(FontChoice.automaticFallback)
+                        Divider()
+                        ForEach(SystemFonts.fallbacks, id: \.self) {
+                            Text(SystemFonts.displayName($0)).tag(FontChoice.id(forSystemFamily: $0))
+                        }
                     }
+                    .labelsHidden()
+                    .fixedSize()
+                    Text("For characters the default font lacks, such as Chinese.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .labelsHidden()
-                .fixedSize()
             }
             GridRow {
-                label("Font Size:")
-                picker("Font Size", ReaderSettings.fontSizes, $settings.fontSize)
+                label("Font size:")
+                picker("Font size", ReaderSettings.fontSizes, $settings.fontSize)
             }
             GridRow {
-                label("Line Height:")
-                picker("Line Height", ReaderSettings.lineHeights, $settings.lineHeight)
+                label("Line height:")
+                picker("Line height", ReaderSettings.lineHeights, $settings.lineHeight)
             }
             GridRow {
                 label("Paragraphs:")

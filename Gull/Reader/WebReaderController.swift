@@ -355,19 +355,19 @@ final class ReaderWebView: WKWebView {
         if let id = contextHighlightId, let highlight = highlightLookup?(id) {
             items.append(HighlightMenus.colorMenu(selected: highlight.style, target: self,
                                                   action: #selector(colorFromMenu(_:))))
-            items.append(menuItem("Remove Highlight", "eraser", #selector(removeHighlightFromMenu)))
+            items.append(menuItem("Remove highlight", "eraser", #selector(removeHighlightFromMenu)))
         } else if hasSelection {
             let highlight = menuItem("Highlight", "highlighter", #selector(highlightFromMenu))
             items.append(highlight)
             let color = HighlightMenus.colorMenu(selected: currentHighlightColor?() ?? .yellow, target: self,
-                                                 action: #selector(highlightWithColorFromMenu(_:)), title: "Highlight As")
+                                                 action: #selector(highlightWithColorFromMenu(_:)), title: "Highlight as")
             items.append(color)
         }
         if hasText || contextHighlightId != nil {
-            items.append(menuItem("Copy with Citation", "quote.opening", #selector(copyCitationFromMenu)))
+            items.append(menuItem("Copy with citation", "quote.opening", #selector(copyCitationFromMenu)))
         }
         if hasText {
-            items.append(menuItem("Search in Book", "magnifyingglass", #selector(searchFromMenu)))
+            items.append(menuItem("Search in book", "magnifyingglass", #selector(searchFromMenu)))
         }
         if !items.isEmpty { menu.insertItem(.separator(), at: 0) }
         for (index, item) in items.enumerated() { menu.insertItem(item, at: index) }

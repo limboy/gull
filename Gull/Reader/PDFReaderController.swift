@@ -469,17 +469,17 @@ final class ReaderPDFView: PDFView {
         let hasSelection = !(currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if let id = highlightId, let highlight = highlightLookup?(id) {
             items.append(HighlightMenus.colorMenu(selected: highlight.style, target: self, action: #selector(colorFromMenu(_:))))
-            items.append(HighlightMenus.item("Remove Highlight", "eraser", #selector(removeHighlightFromMenu), target: self))
+            items.append(HighlightMenus.item("Remove highlight", "eraser", #selector(removeHighlightFromMenu), target: self))
         } else if hasSelection {
             items.append(HighlightMenus.item("Highlight", "highlighter", #selector(highlightFromMenu), target: self))
             items.append(HighlightMenus.colorMenu(selected: currentHighlightColor?() ?? .yellow, target: self,
-                                                  action: #selector(highlightWithColorFromMenu(_:)), title: "Highlight As"))
+                                                  action: #selector(highlightWithColorFromMenu(_:)), title: "Highlight as"))
         }
         if hasSelection || highlightId != nil {
-            items.append(HighlightMenus.item("Copy with Citation", "quote.opening", #selector(copyCitationFromMenu), target: self))
+            items.append(HighlightMenus.item("Copy with citation", "quote.opening", #selector(copyCitationFromMenu), target: self))
         }
         if hasSelection {
-            items.append(HighlightMenus.item("Search in Book", "magnifyingglass", #selector(searchFromMenu), target: self))
+            items.append(HighlightMenus.item("Search in book", "magnifyingglass", #selector(searchFromMenu), target: self))
         }
         for (index, item) in items.enumerated() { menu.insertItem(item, at: index) }
         if !items.isEmpty, menu.items.count > items.count { menu.insertItem(.separator(), at: items.count) }

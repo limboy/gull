@@ -4,7 +4,7 @@ import Sparkle
 
 /// Sparkle auto-update, matching the Electron app's behavior: check on launch
 /// and every 6 hours, download in the background, install on quit, and show a
-/// "Restart to Update" pill in the toolbar once an update is ready.
+/// "Restart to update" pill in the toolbar once an update is ready.
 @Observable
 final class AppUpdater: NSObject {
     static let shared = AppUpdater()
@@ -22,7 +22,7 @@ final class AppUpdater: NSObject {
         controller.startUpdater()
     }
 
-    /// Target for the "Check for Updates…" menu item. Sparkle's controller
+    /// Target for the "Check for updates…" menu item. Sparkle's controller
     /// validates the item itself (disabled while a check runs).
     var menuTarget: AnyObject { controller }
 

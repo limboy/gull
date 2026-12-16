@@ -327,7 +327,7 @@ import Testing
 
 @Suite struct BookSettingsTests {
     @Test func overridesApplyOnlyWhereSet() {
-        let global = BookLayout(font: "charter", cjkFont: "", fontSize: 16, lineHeight: 1.8, paraSpacing: 0.6)
+        let global = BookLayout(font: "charter", fallbackFont: "", fontSize: 16, lineHeight: 1.8, paraSpacing: 0.6)
         // Pages, width and the chapter scrollbar have fixed defaults, not global settings.
         #expect(!global.paginated && !global.fullWidth && global.chapterScrollbar)
         var overrides = LayoutOverrides()
@@ -345,12 +345,14 @@ import Testing
         #expect(decoded == overrides)
     }
 
-    @Test func fontFamiliesStackChosenThenCJKThenFallback() {
-        #expect(FontChoice.cssFamily(font: "charter", cjk: "") == ReadingFont.charter.cssFamily)
-        #expect(FontChoice.cssFamily(font: "charter", cjk: "system:Songti SC")
-            == "'Songti SC', \(ReadingFont.charter.cssFamily)")
-        #expect(FontChoice.cssFamily(font: "system:Kai'ti;SC", cjk: "")
-            == "'KaitiSC', \(ReadingFont.systemSans.cssFamily)")
+    @Test func fallbackFontComesRightAfterTheDefault() {
+        #expect(FontChoice.cssFamily(font: "charter", fallback: "") == ReadingFont.charter.cssFamily)
+        // The default font keeps Latin text; the fallback only catches what it lacks.
+        #expect(FontChoice.cssFamily(font: "charter", fallback: "system:Songti SC") == "'Charter', 'Songti SC', serif")
+        #expect(FontChoice.cssFamily(font: "inter", fallback: "system:Kai'ti;SC")
+            == "'Inter', 'KaitiSC', -apple-system, BlinkMacSystemFont, sans-serif")
+        // An unknown default font (an installed family from an earlier build) reads as Charter.
+        #expect(FontChoice.cssFamily(font: "system:Songti SC", fallback: "") == ReadingFont.charter.cssFamily)
         #expect(ReaderSettings.steppedFontSize(16, 1) == 19)
         #expect(ReaderSettings.steppedFontSize(22, 1) == 22)
     }
