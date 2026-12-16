@@ -132,8 +132,8 @@ struct ReadingSettingsMenu: View {
                 Toggle("Paginated", isOn: model.layoutBinding(\.paginated, \.paginated))
                 Toggle("Full width", isOn: model.layoutBinding(\.fullWidth, \.fullWidth))
                 Divider()
-                FontPickers(selection: model.layoutBinding(\.font, \.font),
-                            fallbackSelection: model.layoutBinding(\.fallbackFont, \.fallbackFont))
+                FontFamilyPicker(selection: model.layoutBinding(\.font, \.font),
+                                 fallbackSelection: model.layoutBinding(\.fallbackFont, \.fallbackFont))
                 Picker(selection: model.layoutBinding(\.fontSize, \.fontSize)) {
                     ForEach(ReaderSettings.fontSizes, id: \.value) { Text($0.label).tag($0.value) }
                 } label: {
@@ -162,26 +162,39 @@ struct ReadingSettingsMenu: View {
     }
 }
 
-/// The default font and fallback font submenus. The fallback sets the
-/// characters the default lacks, such as Chinese and Japanese.
-struct FontPickers: View {
+/// The Font family submenu: the default font and the fallback font for the
+/// characters it lacks, such as Chinese and Japanese.
+struct FontFamilyPicker: View {
     @Binding var selection: String
     @Binding var fallbackSelection: String
 
     var body: some View {
-        Picker(selection: $selection) {
-            ForEach(ReadingFont.allCases) { Text($0.label).tag($0.rawValue) }
-        } label: {
-            Label("Default font: \(FontChoice.label(for: selection))", systemImage: "textformat")
-        }
-        Picker(selection: $fallbackSelection) {
-            Text("Automatic").tag(FontChoice.automaticFallback)
-            Divider()
-            ForEach(SystemFonts.fallbacks, id: \.self) {
-                Text(SystemFonts.displayName($0)).tag(FontChoice.id(forSystemFamily: $0))
+        Menu {
+            Menu {
+                ForEach(ReadingFont.allCases) { font in
+                    Toggle(isOn: choice($selection, font.rawValue)) { Text(font.label) }
+                }
+            } label: {
+                Label("Default font", systemImage: "textformat")
+            }
+            Menu {
+                Toggle(isOn: choice($fallbackSelection, FontChoice.automaticFallback)) { Text("Automatic") }
+                Divider()
+                ForEach(SystemFonts.fallbacks, id: \.self) { family in
+                    let id = FontChoice.id(forSystemFamily: family)
+                    Toggle(isOn: choice($fallbackSelection, id)) { Text(SystemFonts.displayName(family)) }
+                }
+            } label: {
+                Label("Fallback font", systemImage: "character.textbox")
             }
         } label: {
-            Label("Fallback font: \(SystemFonts.fallbackLabel(for: fallbackSelection))", systemImage: "character.textbox")
+            Label("Font family", systemImage: "textformat")
         }
+    }
+
+    /// A menu checkmark bound to whether this option is the current choice.
+    private func choice(_ selection: Binding<String>, _ value: String) -> Binding<Bool> {
+        Binding(get: { selection.wrappedValue == value },
+                set: { _ in selection.wrappedValue = value })
     }
 }

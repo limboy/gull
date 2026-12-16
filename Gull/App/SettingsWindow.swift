@@ -50,20 +50,21 @@ private struct SettingsView: View {
             section("Dark theme") {
                 ThemeRow(themes: ReaderTheme.dark, selection: $settings.darkThemeId)
             }
-            section("Typography") {
+            section("Typography", hint: "Books use these unless you change them for a book in its reading settings.") {
                 TypographySettings(settings: settings)
-                Text("Books use these unless you change them for a book in its reading settings.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
         .padding(24)
         .fixedSize()
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func section<Content: View>(_ title: String, hint: String? = nil,
+                                        @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
+            HStack(spacing: 5) {
+                Text(title).font(.headline)
+                if let hint { InfoHint(text: hint) }
+            }
             content()
         }
     }
@@ -86,7 +87,7 @@ private struct TypographySettings: View {
             }
             GridRow {
                 label("Fallback font:")
-                VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
                     Picker("Fallback font", selection: $settings.fallbackFont) {
                         Text("Automatic").tag(FontChoice.automaticFallback)
                         Divider()
@@ -96,9 +97,7 @@ private struct TypographySettings: View {
                     }
                     .labelsHidden()
                     .fixedSize()
-                    Text("For characters the default font lacks, such as Chinese.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    InfoHint(text: "For characters the default font lacks, such as Chinese.")
                 }
             }
             GridRow {
@@ -126,6 +125,19 @@ private struct TypographySettings: View {
         }
         .labelsHidden()
         .fixedSize()
+    }
+}
+
+/// An info icon whose tooltip explains a setting.
+private struct InfoHint: View {
+    let text: String
+
+    var body: some View {
+        Image(systemName: "info.circle")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .help(text)
+            .accessibilityLabel(text)
     }
 }
 

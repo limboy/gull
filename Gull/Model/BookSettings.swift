@@ -46,8 +46,10 @@ nonisolated struct BookLayout: Equatable, Sendable {
     func applying(_ overrides: LayoutOverrides?) -> BookLayout {
         guard let overrides else { return self }
         var layout = self
-        if let value = overrides.font { layout.font = value }
-        if let value = overrides.fallbackFont { layout.fallbackFont = value }
+        if let value = overrides.font, ReadingFont(rawValue: value) != nil { layout.font = value }
+        if let value = overrides.fallbackFont, value.isEmpty || FontChoice.systemFamily(of: value) != nil {
+            layout.fallbackFont = value
+        }
         if let value = overrides.fontSize { layout.fontSize = value }
         if let value = overrides.lineHeight { layout.lineHeight = value }
         if let value = overrides.paraSpacing { layout.paraSpacing = value }
@@ -72,7 +74,15 @@ final class BookSettingsStore {
     }
 
     private init() {
-        byBook = Storage.load([String: LayoutOverrides].self, from: "book-settings.json") ?? [:]
+        let stored = Storage.load([String: LayoutOverrides].self, from: "book-settings.json") ?? [:]
+        // Drop font overrides left by builds that stored installed families as the default font.
+        byBook = stored.compactMapValues { value in
+            var value = value
+            if let font = value.font, ReadingFont(rawValue: font) == nil { value.font = nil }
+            if let fallback = value.fallbackFont, !fallback.isEmpty,
+               FontChoice.systemFamily(of: fallback) == nil { value.fallbackFont = nil }
+            return value.isEmpty ? nil : value
+        }
     }
 
     func overrides(for key: String) -> LayoutOverrides? { key.isEmpty ? nil : byBook[key] }
