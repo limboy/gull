@@ -128,16 +128,26 @@ private struct TypographySettings: View {
     }
 }
 
-/// An info icon whose tooltip explains a setting.
+/// An info icon whose tooltip explains a setting. Shown on hover without the
+/// system tooltip delay.
 private struct InfoHint: View {
     let text: String
+    @State private var isHovered = false
 
     var body: some View {
         Image(systemName: "info.circle")
             .font(.callout)
             .foregroundStyle(.secondary)
-            .help(text)
             .accessibilityLabel(text)
+            .onHover { isHovered = $0 }
+            .popover(isPresented: $isHovered, arrowEdge: .bottom) {
+                Text(text)
+                    .font(.callout)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: 260, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
     }
 }
 
