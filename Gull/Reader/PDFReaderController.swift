@@ -13,7 +13,7 @@ final class PDFReaderController: NSObject {
     private var observers: [NSObjectProtocol] = []
     private var restoring = false
 
-    private static let pdfUnitMarker = "pdf-unit"
+    static let pdfUnitMarker = "pdf-unit"
 
     init(model: ReaderModel) {
         self.model = model
@@ -21,8 +21,13 @@ final class PDFReaderController: NSObject {
         pdfView.displayMode = .singlePageContinuous
         pdfView.displaysPageBreaks = true
         pdfView.autoScales = true
-        pdfView.onHighlightMenu = { [weak self] in self?.highlightSelection() }
+        pdfView.onHighlightMenu = { [weak self] color in self?.model?.highlightSelection(color: color) }
         pdfView.onRemoveHighlightMenu = { [weak self] id in self?.model?.removeHighlight(id) }
+        pdfView.onSetColorMenu = { [weak self] id, color in self?.model?.setHighlightColor(id, color) }
+        pdfView.onEditNoteMenu = { [weak self] id in self?.model?.editNote(id) }
+        pdfView.onCopyCitationMenu = { [weak self] target in self?.copyCitation(target) }
+        pdfView.highlightLookup = { [weak self] id in self?.model?.highlight(id) }
+        pdfView.currentHighlightColor = { [weak self] in self?.model?.highlightColor ?? .yellow }
         pdfView.onSearchMenu = { [weak self] text in self?.model?.searchInBook(text) }
 
         let center = NotificationCenter.default
@@ -54,6 +59,7 @@ final class PDFReaderController: NSObject {
         observeScrolling()
         applyScrollView()
         tocUnits = (model?.toc ?? []).compactMap { item in unit(forHref: item.href).map { (item.id, $0) } }
+        model?.pdfTocTargets(tocUnits.map { (index: $0.index, top: $0.unit) })
         applyHighlights()
         applyZoom(preservingPosition: false)
         restoring = true
@@ -208,10 +214,33 @@ final class PDFReaderController: NSObject {
         if active == nil { active = tocUnits.first?.index }
 
         let maxTop = max(0.0001, pageCount - map.viewportHeight)
-        model.pdfScrolled(map: map, activeToc: active)
-        PositionStore.shared.setPosition(
-            ReadingPosition(progress: min(1, top / maxTop), chapterId: Self.pdfUnitMarker, ratio: top),
-            for: model.filePath ?? "")
+        let position = ReadingPosition(progress: min(1, top / maxTop), chapterId: Self.pdfUnitMarker, ratio: top)
+        model.pdfScrolled(map: map, activeToc: active, position: position)
+        PositionStore.shared.setPosition(position, for: model.filePath ?? "")
+    }
+
+    /// Returns to a stored place (Go Back / Forward, a bookmark).
+    func go(to position: ReadingPosition) {
+        guard let document = pdfView.document else { return }
+        if position.chapterId == Self.pdfUnitMarker, let unit = position.ratio {
+            scrollTo(unit: unit)
+        } else {
+            scrollTo(unit: position.progress * Double(document.pageCount))
+        }
+    }
+
+    /// The first words from a place on down, to label a bookmark.
+    func snippet(at position: ReadingPosition) -> String {
+        guard let document = pdfView.document, document.pageCount > 0 else { return "" }
+        let unit = position.chapterId == Self.pdfUnitMarker ? position.ratio ?? 0 : position.progress * Double(document.pageCount)
+        let index = max(0, min(document.pageCount - 1, Int(unit)))
+        guard let page = document.page(at: index) else { return "" }
+        let bounds = page.bounds(for: pdfView.displayBox)
+        let top = bounds.maxY - (unit - floor(unit)) * bounds.height
+        let rect = NSRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: max(1, top - bounds.minY))
+        let text = (page.selection(for: rect)?.string ?? page.string ?? "")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return String(text.prefix(140))
     }
 
     // MARK: Zoom
@@ -286,27 +315,72 @@ final class PDFReaderController: NSObject {
 
     private func applyHighlights() {
         guard let model, let document = pdfView.document else { return }
+        var offsets: [String: Double] = [:]
         for highlight in model.highlights {
             guard let index = Int(highlight.chapterId.dropFirst("page-".count)), let page = document.page(at: index)
             else { continue }
             addAnnotations(for: highlight, on: page)
+            if let unit = unit(of: highlight.id) { offsets[highlight.id] = unit }
         }
+        model.pdfHighlightOffsets(offsets)
     }
 
     private func addAnnotations(for highlight: Highlight, on page: PDFPage) {
         guard let length = page.string?.utf16.count, highlight.end <= length,
               let selection = page.selection(for: NSRange(location: highlight.start, length: highlight.end - highlight.start))
         else { return }
-        for line in selection.selectionsByLine() {
-            let annotation = PDFAnnotation(bounds: line.bounds(for: page), forType: .highlight, withProperties: nil)
-            annotation.color = NSColor.systemYellow.withAlphaComponent(0.45)
+        let lines = selection.selectionsByLine()
+        for (index, line) in lines.enumerated() {
+            let style = highlight.style
+            let annotation = PDFAnnotation(bounds: line.bounds(for: page), forType: style == .underline ? .underline : .highlight,
+                                           withProperties: nil)
+            annotation.color = style.nsColor.withAlphaComponent(style == .underline ? 0.9 : 0.45)
             annotation.userName = "gull:\(highlight.id)"
+            // The note shows as the annotation's tooltip-like contents on the last line.
+            if index == lines.count - 1, highlight.hasNote { annotation.contents = highlight.note }
             page.addAnnotation(annotation)
             annotations[highlight.id, default: []].append((page, annotation))
         }
     }
 
-    func highlightSelection() {
+    /// Where a highlight starts, in page units.
+    private func unit(of id: String) -> Double? {
+        guard let document = pdfView.document, let (page, annotation) = annotations[id]?.first else { return nil }
+        let bounds = page.bounds(for: pdfView.displayBox)
+        return Double(document.index(for: page)) + max(0, min(1, (bounds.maxY - annotation.bounds.maxY) / max(bounds.height, 1)))
+    }
+
+    /// The highlight's first line in SwiftUI overlay coordinates (top-left origin, below the toolbar).
+    func highlightRect(_ id: String) -> CGRect? {
+        guard let (page, annotation) = annotations[id]?.first else { return nil }
+        let rect = pdfView.convert(annotation.bounds, from: page)
+        let y = pdfView.isFlipped ? rect.minY : pdfView.bounds.height - rect.maxY
+        return CGRect(x: rect.minX, y: y - insets.top, width: rect.width, height: rect.height)
+    }
+
+    func updateHighlight(_ highlight: Highlight) {
+        guard let (page, _) = annotations[highlight.id]?.first else { return }
+        removeAnnotations(highlight.id)
+        addAnnotations(for: highlight, on: page)
+    }
+
+    private func copyCitation(_ target: ReaderPDFView.CitationTarget) {
+        guard let model else { return }
+        switch target {
+        case .highlight(let id):
+            if let highlight = model.highlight(id) { model.copyWithCitation(highlight) }
+        case .selection:
+            guard let selection = pdfView.currentSelection, let text = selection.string, let document = pdfView.document,
+                  let page = selection.pages.first else { return }
+            let index = document.index(for: page)
+            let bounds = page.bounds(for: pdfView.displayBox)
+            let top = selection.selectionsByLine().first?.bounds(for: page).maxY ?? bounds.maxY
+            let unit = Double(index) + max(0, min(1, (bounds.maxY - top) / max(bounds.height, 1)))
+            model.copyWithCitation(text: text, chapterId: "page-\(index)", offset: unit)
+        }
+    }
+
+    func highlightSelection(color: HighlightColor) {
         guard let model, let selection = pdfView.currentSelection, let document = pdfView.document else { return }
         for page in selection.pages {
             guard selection.numberOfTextRanges(on: page) > 0, let text = page.string else { continue }
@@ -330,9 +404,15 @@ final class PDFReaderController: NSObject {
                 text: ns.substring(with: NSRange(location: start, length: end - start)),
                 prefix: ns.substring(with: NSRange(location: max(0, start - 32), length: start - max(0, start - 32))),
                 suffix: ns.substring(with: NSRange(location: end, length: min(32, ns.length - end))),
-                createdAt: Date.now.timeIntervalSince1970 * 1000)
+                createdAt: Date.now.timeIntervalSince1970 * 1000, color: color.rawValue)
             model.addHighlight(highlight, replacing: overlapping.map(\.id))
-            addAnnotations(for: highlight, on: page)
+            // The store merged the swallowed highlights' notes in; draw what it kept.
+            addAnnotations(for: model.highlight(highlight.id) ?? highlight, on: page)
+            if let unit = unit(of: highlight.id) {
+                var offsets = model.highlightOffsets
+                offsets[highlight.id] = unit
+                model.pdfHighlightOffsets(offsets)
+            }
         }
         pdfView.clearSelection()
     }
@@ -378,40 +458,46 @@ private final class InvisibleScroller: NSScroller {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// A `PDFView` whose context menu offers "Highlight" and "Search in Book" for a
-/// selection and "Remove Highlight" over an existing Gull highlight.
+/// A `PDFView` whose context menu offers Highlight (with colors), Copy with
+/// Citation and Search in Book for a selection, and note, color and removal
+/// over an existing Gull highlight.
 final class ReaderPDFView: PDFView {
-    var onHighlightMenu: (() -> Void)?
+    enum CitationTarget { case highlight(String), selection }
+
+    var onHighlightMenu: ((HighlightColor?) -> Void)?
     var onRemoveHighlightMenu: ((String) -> Void)?
+    var onSetColorMenu: ((String, HighlightColor) -> Void)?
+    var onEditNoteMenu: ((String) -> Void)?
+    var onCopyCitationMenu: ((CitationTarget) -> Void)?
     var onSearchMenu: ((String) -> Void)?
+    var highlightLookup: ((String) -> Highlight?)?
+    var currentHighlightColor: (() -> HighlightColor)?
+    private var menuHighlightId: String?
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
-        var index = 0
+        var items: [NSMenuItem] = []
         let highlightId = highlightId(at: event)
-        if let id = highlightId {
-            let item = NSMenuItem(title: "Remove Highlight", action: #selector(removeHighlightFromMenu), keyEquivalent: "")
-            item.target = self
-            item.image = NSImage(systemSymbolName: "eraser", accessibilityDescription: nil)
-            item.representedObject = id
-            menu.insertItem(item, at: index)
-            index += 1
+        menuHighlightId = highlightId
+        let hasSelection = !(currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let id = highlightId, let highlight = highlightLookup?(id) {
+            items.append(HighlightMenus.item(highlight.hasNote ? "Edit Note…" : "Add Note…", "note.text",
+                                             #selector(editNoteFromMenu), target: self))
+            items.append(HighlightMenus.colorMenu(selected: highlight.style, target: self, action: #selector(colorFromMenu(_:))))
+            items.append(HighlightMenus.item("Remove Highlight", "eraser", #selector(removeHighlightFromMenu), target: self))
+        } else if hasSelection {
+            items.append(HighlightMenus.item("Highlight", "highlighter", #selector(highlightFromMenu), target: self))
+            items.append(HighlightMenus.colorMenu(selected: currentHighlightColor?() ?? .yellow, target: self,
+                                                  action: #selector(highlightWithColorFromMenu(_:)), title: "Highlight As"))
         }
-        if let selection = currentSelection, !(selection.string ?? "").isEmpty {
-            if highlightId == nil {
-                let item = NSMenuItem(title: "Highlight", action: #selector(highlightFromMenu), keyEquivalent: "")
-                item.target = self
-                item.image = NSImage(systemSymbolName: "highlighter", accessibilityDescription: nil)
-                menu.insertItem(item, at: index)
-                index += 1
-            }
-            let search = NSMenuItem(title: "Search in Book", action: #selector(searchFromMenu), keyEquivalent: "")
-            search.target = self
-            search.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-            menu.insertItem(search, at: index)
-            index += 1
+        if hasSelection || highlightId != nil {
+            items.append(HighlightMenus.item("Copy with Citation", "quote.opening", #selector(copyCitationFromMenu), target: self))
         }
-        if index > 0, menu.items.count > index { menu.insertItem(.separator(), at: index) }
+        if hasSelection {
+            items.append(HighlightMenus.item("Search in Book", "magnifyingglass", #selector(searchFromMenu), target: self))
+        }
+        for (index, item) in items.enumerated() { menu.insertItem(item, at: index) }
+        if !items.isEmpty, menu.items.count > items.count { menu.insertItem(.separator(), at: items.count) }
         return menu
     }
 
@@ -423,9 +509,20 @@ final class ReaderPDFView: PDFView {
         return String(name.dropFirst(5))
     }
 
-    @objc private func highlightFromMenu() { onHighlightMenu?() }
+    @objc private func highlightFromMenu() { onHighlightMenu?(nil) }
+    @objc private func highlightWithColorFromMenu(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String { onHighlightMenu?(HighlightColor(rawValue: raw)) }
+    }
     @objc private func searchFromMenu() { if let text = currentSelection?.string { onSearchMenu?(text) } }
-    @objc private func removeHighlightFromMenu(_ sender: NSMenuItem) {
-        if let id = sender.representedObject as? String { onRemoveHighlightMenu?(id) }
+    @objc private func removeHighlightFromMenu() { if let id = menuHighlightId { onRemoveHighlightMenu?(id) } }
+    @objc private func editNoteFromMenu() { if let id = menuHighlightId { onEditNoteMenu?(id) } }
+    @objc private func colorFromMenu(_ sender: NSMenuItem) {
+        guard let id = menuHighlightId, let raw = sender.representedObject as? String,
+              let color = HighlightColor(rawValue: raw) else { return }
+        onSetColorMenu?(id, color)
+    }
+    @objc private func copyCitationFromMenu() {
+        let hasSelection = !(currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !hasSelection, let id = menuHighlightId { onCopyCitationMenu?(.highlight(id)) } else { onCopyCitationMenu?(.selection) }
     }
 }

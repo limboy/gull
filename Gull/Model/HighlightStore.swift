@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 /// A persistent text highlight. Offsets are character offsets into the
@@ -13,6 +13,42 @@ nonisolated struct Highlight: Codable, Hashable, Identifiable, Sendable {
     var prefix: String?
     var suffix: String?
     var createdAt: Double
+    /// The reader's own note on the passage, if any.
+    var note: String?
+    /// A `HighlightColor` raw value; nil (older highlights) is yellow. Kept as a
+    /// string so a color from a newer version doesn't fail the whole file.
+    var color: String?
+
+    var style: HighlightColor { color.flatMap(HighlightColor.init(rawValue:)) ?? .yellow }
+    var hasNote: Bool { !(note ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+/// The few ways a passage can be marked: four tints and an underline.
+nonisolated enum HighlightColor: String, CaseIterable, Identifiable, Codable, Sendable {
+    case yellow, green, blue, pink, underline
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .yellow: "Yellow"
+        case .green: "Green"
+        case .blue: "Blue"
+        case .pink: "Pink"
+        case .underline: "Underline"
+        }
+    }
+
+    /// The swatch color for native UI (panel bars, menus, PDF annotations).
+    var nsColor: NSColor {
+        switch self {
+        case .yellow: .systemYellow
+        case .green: .systemGreen
+        case .blue: .systemBlue
+        case .pink: .systemPink
+        case .underline: .systemRed
+        }
+    }
 }
 
 /// Highlights for every book, keyed by publication identifier when the book
@@ -50,9 +86,34 @@ final class HighlightStore {
     }
 
     func add(_ highlight: Highlight, replacing removedIds: [String] = [], key: String) {
-        var list = (byBook[key] ?? []).filter { !removedIds.contains($0.id) }
-        list.append(highlight)
+        let existing = byBook[key] ?? []
+        var merged = highlight
+        // Merging keeps what the reader wrote on the highlights it swallowed.
+        let removed = existing.filter { removedIds.contains($0.id) }.sorted { $0.start < $1.start }
+        let notes = ([merged.note] + removed.map(\.note)).compactMap { $0 }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        merged.note = notes.isEmpty ? nil : Array(NSOrderedSet(array: notes)).compactMap { $0 as? String }
+            .joined(separator: "\n\n")
+        var list = existing.filter { !removedIds.contains($0.id) }
+        list.append(merged)
         byBook[key] = list
+        saver.schedule()
+    }
+
+    func highlight(_ id: String, key: String) -> Highlight? {
+        byBook[key]?.first { $0.id == id }
+    }
+
+    func setNote(_ note: String, for id: String, key: String) {
+        guard let index = byBook[key]?.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        byBook[key]?[index].note = trimmed.isEmpty ? nil : trimmed
+        saver.schedule()
+    }
+
+    func setColor(_ color: HighlightColor, for id: String, key: String) {
+        guard let index = byBook[key]?.firstIndex(where: { $0.id == id }) else { return }
+        byBook[key]?[index].color = color.rawValue
         saver.schedule()
     }
 

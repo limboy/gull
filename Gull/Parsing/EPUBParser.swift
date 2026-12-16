@@ -91,6 +91,14 @@ nonisolated enum EPUBParser {
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
         let title = meta("title").isEmpty ? url.deletingPathExtension().lastPathComponent : meta("title")
+        var creatorNames: [String] = []
+        if let metadata {
+            for element in ContentSanitizer.childElements(of: metadata, named: "creator") {
+                let name = collapseWhitespace(element.stringValue ?? "")
+                if !name.isEmpty, !creatorNames.contains(name) { creatorNames.append(name) }
+            }
+        }
+        let creators: String = creatorNames.joined(separator: ", ")
 
         let toc = parseToc(zip, package: package)
         var chapters: [Chapter] = []
@@ -173,7 +181,7 @@ nonisolated enum EPUBParser {
         return ReflowableBook(
             title: title, language: meta("language"), identifier: meta("identifier"),
             chapters: chapters, css: cssParts.joined(separator: "\n"), toc: toc,
-            resources: ZipResources(zip: zip))
+            resources: ZipResources(zip: zip), author: creators)
     }
 
     /// Encrypted or obfuscated fonts are harmless (the reader drops book fonts),

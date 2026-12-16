@@ -531,9 +531,12 @@ nonisolated enum MOBIParser {
         let title = (file.exth.title?.isEmpty == false ? file.exth.title : nil)
             ?? (file.header.title.isEmpty ? fallbackTitle : file.header.title)
         let identifier = file.exth.asin ?? String(file.header.uid)
-        return file.isKF8
+        var book = file.isKF8
             ? try parseKF8(file, title: title, identifier: identifier, token: token)
             : try parseMOBI6(file, title: title, identifier: identifier, token: token)
+        book.author = Array(NSOrderedSet(array: file.exth.creators.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty })).compactMap { $0 as? String }.joined(separator: ", ")
+        return book
     }
 
     static func cover(url: URL) throws -> Data? {

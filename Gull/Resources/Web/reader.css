@@ -29,6 +29,10 @@
   --highlight-hover: rgba(255, 213, 0, 0.62);
   --highlight-flash: rgba(255, 213, 0, 0.85);
   --search-match: rgba(255, 196, 0, 0.55);
+  --hl-green: rgba(52, 199, 89, 0.3);
+  --hl-blue: rgba(10, 132, 255, 0.24);
+  --hl-pink: rgba(255, 55, 135, 0.24);
+  --hl-underline: rgba(255, 59, 48, 0.85);
 
   --book-font-family: 'Charter', serif;
   --book-font-size: 16px;
@@ -45,6 +49,10 @@
   --highlight-hover: rgba(255, 213, 0, 0.4);
   --highlight-flash: rgba(255, 213, 0, 0.6);
   --search-match: rgba(255, 196, 0, 0.36);
+  --hl-green: rgba(48, 209, 88, 0.24);
+  --hl-blue: rgba(64, 156, 255, 0.28);
+  --hl-pink: rgba(255, 85, 160, 0.26);
+  --hl-underline: rgba(255, 105, 97, 0.9);
 }
 
 * { box-sizing: border-box; }
@@ -246,6 +254,32 @@ mark.reader-highlight {
 }
 mark.reader-highlight:hover { background-color: var(--highlight-hover); }
 mark.reader-highlight.flash { background-color: var(--highlight-flash); transition: none; }
+mark.reader-highlight.color-green { background-color: var(--hl-green); }
+mark.reader-highlight.color-blue { background-color: var(--hl-blue); }
+mark.reader-highlight.color-pink { background-color: var(--hl-pink); }
+mark.reader-highlight.color-green:hover,
+mark.reader-highlight.color-blue:hover,
+mark.reader-highlight.color-pink:hover { filter: saturate(1.6); }
+mark.reader-highlight.color-underline {
+  background-color: transparent;
+  border-radius: 0;
+  text-decoration: underline 2px var(--hl-underline);
+  text-underline-offset: 0.2em;
+  text-decoration-skip-ink: none;
+}
+mark.reader-highlight.color-underline:hover { background-color: var(--code-bg); }
+mark.reader-highlight.flash.flash { background-color: var(--highlight-flash); filter: none; }
+/* A highlight with a note ends in a small dot, like a margin mark. */
+mark.reader-highlight.has-note::after {
+  content: '';
+  display: inline-block;
+  width: 0.36em;
+  height: 0.36em;
+  margin-left: 0.12em;
+  vertical-align: super;
+  border-radius: 50%;
+  background: var(--accent);
+}
 
 mark.search-match {
   background-color: var(--search-match);
@@ -271,3 +305,103 @@ mark.search-match {
 .book-content img.epub-footnote:hover { opacity: 1; }
 
 ::selection { background: rgba(0, 122, 255, 0.25); }
+
+/* Images that open in the lightbox. */
+.book-content img.zoomable { cursor: zoom-in; }
+.book-content svg:has(image) { cursor: zoom-in; }
+
+/* The lightbox: a layer over the page showing one image or table at its own size. */
+#lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: none;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--page-bg, #fff) 90%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#lightbox.open { display: block; animation: lightbox-in 0.14s ease-out; }
+#lightbox.dragging { cursor: grabbing; }
+@keyframes lightbox-in { from { opacity: 0; } to { opacity: 1; } }
+
+#lightbox .lightbox-item {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none !important;
+  max-height: none !important;
+  transform-origin: 0 0;
+  opacity: 0;
+  box-shadow: 0 6px 30px rgba(0, 0, 0, 0.18);
+  -webkit-user-drag: none;
+}
+#lightbox .lightbox-item.placed { opacity: 1; }
+#lightbox img.lightbox-item { image-rendering: auto; background: #fff; }
+
+#lightbox .lightbox-doc {
+  width: max-content;
+  max-width: 1600px !important;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--page-bg, #fff);
+  color: var(--text-primary);
+  font-family: var(--book-font-family);
+  font-size: var(--book-font-size);
+  line-height: 1.5;
+}
+#lightbox .lightbox-doc table { border-collapse: collapse; width: auto !important; max-width: none !important; }
+#lightbox .lightbox-doc th, #lightbox .lightbox-doc td {
+  border: 1px solid var(--border);
+  padding: 0.4em 0.8em;
+  text-align: left;
+  vertical-align: top;
+}
+#lightbox .lightbox-doc img { max-width: none; }
+#lightbox .lightbox-doc mark.search-match { background: transparent; }
+
+#lightbox .lightbox-close,
+#table-zoom {
+  position: fixed;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background-color: var(--page-bg, #fff);
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 12px 12px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+  -webkit-mask: none;
+}
+#lightbox .lightbox-close { top: 14px; right: 18px; z-index: 1; }
+#lightbox .lightbox-close::before,
+#table-zoom::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--text-secondary);
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: 12px 12px;
+}
+#lightbox .lightbox-close::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 2l8 8M10 2l-8 8' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+#table-zoom::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M7 1h4v4M11 1L7 5M5 11H1V7M1 11l4-4' stroke='black' stroke-width='1.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+#lightbox .lightbox-close:hover::before, #table-zoom:hover::before { background: var(--text-primary); }
+
+#table-zoom {
+  z-index: 10;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+#table-zoom.visible { opacity: 0.9; pointer-events: auto; }

@@ -10,6 +10,7 @@ struct InspectorView: View {
             switch mode {
             case .toc: TocPanel(model: model)
             case .highlights: HighlightsPanel(model: model)
+            case .bookmarks: BookmarksPanel(model: model)
             case .search: SearchPanel(model: model)
             }
         }
@@ -106,30 +107,233 @@ private struct HighlightsPanel: View {
     @Bindable var model: ReaderModel
 
     var body: some View {
-        let highlights = model.highlights
+        let groups = model.highlightGroups
         if !model.hasBook {
             PanelMessage(text: "Open a book to see highlights.")
-        } else if highlights.isEmpty {
+        } else if groups.isEmpty {
             PanelMessage(text: "No highlights yet. Select text to highlight it.")
         } else {
-            List {
-                ForEach(highlights) { highlight in
-                    HighlightRow(highlight: highlight,
-                                 open: {
-                                     model.openHighlight(highlight)
-                                     model.openPanel = nil
-                                 },
-                                 delete: { model.removeHighlight(highlight.id) })
+            VStack(spacing: 0) {
+                HStack {
+                    let count = groups.reduce(0) { $0 + $1.highlights.count }
+                    Text(count == 1 ? "1 highlight" : "\(count) highlights")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Menu {
+                        Button("Export as Markdown…") {
+                            let window = NSApp.mainWindow
+                            model.openPanel = nil
+                            model.exportHighlights(window: window)
+                        }
+                        Button("Copy as Markdown") { model.copyHighlightsMarkdown() }
+                    } label: {
+                        Label("Export", systemImage: "square.and.arrow.up")
+                            .labelStyle(.titleAndIcon)
+                            .font(.caption)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Export highlights and notes as Markdown")
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
+
+                List {
+                    ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                        Section {
+                            ForEach(group.highlights) { highlight in
+                                HighlightRow(model: model, highlight: highlight)
+                            }
+                        } header: {
+                            Text(group.title.isEmpty ? "Highlights" : group.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             }
-            .listStyle(.inset)
-            .scrollContentBackground(.hidden)
         }
     }
 }
 
 private struct HighlightRow: View {
+    let model: ReaderModel
     let highlight: Highlight
+    @State private var hovered = false
+    @State private var editingNote = false
+    @State private var draft = ""
+    @FocusState private var noteFocused: Bool
+
+    private func open() {
+        model.openHighlight(highlight)
+        model.openPanel = nil
+    }
+
+    private func delete() { model.removeHighlight(highlight.id) }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                HighlightBar(color: highlight.style)
+                VStack(alignment: .leading, spacing: 4) {
+                    Button(action: open) {
+                        Text(highlight.text)
+                            .font(.system(size: 13))
+                            .underline(highlight.style == .underline, color: Color(nsColor: highlight.style.nsColor))
+                            .lineLimit(4)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if editingNote {
+                        TextField("Add a note", text: $draft, axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .lineLimit(1...8)
+                            .focused($noteFocused)
+                            .padding(6)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
+                            .onSubmit(commitNote)
+                            .onKeyPress(.escape) {
+                                editingNote = false
+                                return .handled
+                            }
+                            .onChange(of: noteFocused) { _, focused in if !focused { commitNote() } }
+                    } else if highlight.hasNote, let note = highlight.note {
+                        Text(note)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .lineLimit(6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 6)
+                            .overlay(alignment: .leading) {
+                                Rectangle().fill(Color.secondary.opacity(0.35)).frame(width: 1)
+                            }
+                            .onTapGesture(count: 2, perform: startEditing)
+                    }
+
+                    Text(Date(timeIntervalSince1970: highlight.createdAt / 1000), format: .dateTime.month().day().year().hour().minute())
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            VStack(spacing: 6) {
+                Button(action: startEditing) {
+                    Image(systemName: highlight.hasNote ? "note.text" : "note.text.badge.plus")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .help(highlight.hasNote ? "Edit Note" : "Add Note")
+                .accessibilityLabel(highlight.hasNote ? "Edit note" : "Add note")
+                Button(action: delete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .help("Delete Highlight")
+                .accessibilityLabel("Delete highlight")
+            }
+            .buttonStyle(.borderless)
+            .opacity(hovered || editingNote ? 1 : 0)
+        }
+        .padding(.vertical, 4)
+        .onHover { hovered = $0 }
+        .contextMenu {
+            Button("Go to Highlight", action: open)
+            Button(highlight.hasNote ? "Edit Note" : "Add Note", action: startEditing)
+            Picker("Color", selection: Binding(
+                get: { highlight.style },
+                set: { model.setHighlightColor(highlight.id, $0) }
+            )) {
+                ForEach(HighlightColor.allCases) { color in
+                    Label { Text(color.label) } icon: { Image(nsImage: HighlightMenus.swatch(color)) }
+                        .tag(color)
+                }
+            }
+            Divider()
+            Button("Copy Text") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(highlight.text, forType: .string)
+            }
+            Button("Copy with Citation") { model.copyWithCitation(highlight) }
+            Divider()
+            Button("Delete Highlight", role: .destructive, action: delete)
+        }
+    }
+
+    private func startEditing() {
+        draft = highlight.note ?? ""
+        editingNote = true
+        DispatchQueue.main.async { noteFocused = true }
+    }
+
+    private func commitNote() {
+        guard editingNote else { return }
+        editingNote = false
+        if draft != (highlight.note ?? "") { model.setHighlightNote(highlight.id, draft) }
+    }
+}
+
+// MARK: - Bookmarks
+
+private struct BookmarksPanel: View {
+    @Bindable var model: ReaderModel
+
+    var body: some View {
+        let bookmarks = model.bookmarks
+        if !model.hasBook {
+            PanelMessage(text: "Open a book to see bookmarks.")
+        } else {
+            VStack(spacing: 0) {
+                HStack {
+                    Text(bookmarks.count == 1 ? "1 bookmark" : "\(bookmarks.count) bookmarks")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    let marked = !model.visibleBookmarks.isEmpty
+                    Button {
+                        model.toggleBookmark()
+                    } label: {
+                        Label(marked ? "Remove Bookmark" : "Bookmark This Page",
+                              systemImage: marked ? "bookmark.slash" : "bookmark")
+                            .labelStyle(.titleAndIcon)
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(marked ? "Remove the bookmark on this page (⌘B)" : "Bookmark this page (⌘B)")
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
+
+                if bookmarks.isEmpty {
+                    PanelMessage(text: "No bookmarks yet. Press ⌘B to bookmark the page you’re on.")
+                } else {
+                    List(bookmarks) { bookmark in
+                        BookmarkRow(bookmark: bookmark,
+                                    open: {
+                                        model.openBookmark(bookmark)
+                                        model.openPanel = nil
+                                    },
+                                    delete: { model.removeBookmark(bookmark) })
+                    }
+                    .listStyle(.inset)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+        }
+    }
+}
+
+private struct BookmarkRow: View {
+    let bookmark: Bookmark
     let open: () -> Void
     let delete: () -> Void
     @State private var hovered = false
@@ -138,15 +342,22 @@ private struct HighlightRow: View {
         HStack(alignment: .top, spacing: 6) {
             Button(action: open) {
                 HStack(alignment: .top, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.yellow.opacity(0.8))
-                        .frame(width: 3)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(highlight.text)
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !bookmark.chapterTitle.isEmpty {
+                            Text(bookmark.chapterTitle)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Text(bookmark.snippet.isEmpty ? "Bookmark" : bookmark.snippet)
                             .font(.system(size: 13))
-                            .lineLimit(4)
+                            .lineLimit(2)
                             .multilineTextAlignment(.leading)
-                        Text(Date(timeIntervalSince1970: highlight.createdAt / 1000), format: .dateTime.month().day().year().hour().minute())
+                        Text(Date(timeIntervalSince1970: bookmark.createdAt / 1000), format: .dateTime.month().day().year().hour().minute())
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -163,19 +374,15 @@ private struct HighlightRow: View {
             }
             .buttonStyle(.borderless)
             .opacity(hovered ? 1 : 0)
-            .help("Delete Highlight")
-            .accessibilityLabel("Delete highlight")
+            .help("Delete Bookmark")
+            .accessibilityLabel("Delete bookmark")
         }
         .padding(.vertical, 4)
         .onHover { hovered = $0 }
         .contextMenu {
-            Button("Go to Highlight", action: open)
-            Button("Copy Text") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(highlight.text, forType: .string)
-            }
+            Button("Go to Bookmark", action: open)
             Divider()
-            Button("Delete Highlight", role: .destructive, action: delete)
+            Button("Delete Bookmark", role: .destructive, action: delete)
         }
     }
 }

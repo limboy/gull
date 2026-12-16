@@ -34,8 +34,21 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
         webView.setValue(false, forKey: "drawsBackground")
         webView.underPageBackgroundColor = .clear
         webView.unregisterDraggedTypes()
-        webView.onHighlight = { [weak self] in self?.model?.highlightSelection() }
+        webView.onHighlight = { [weak self] color in self?.model?.highlightSelection(color: color) }
         webView.onRemoveHighlight = { [weak self] id in self?.model?.removeHighlight(id) }
+        webView.onSetHighlightColor = { [weak self] id, color in self?.model?.setHighlightColor(id, color) }
+        webView.onEditNote = { [weak self] id in self?.model?.editNote(id) }
+        webView.onCopyCitation = { [weak self] in
+            guard let self else { return }
+            let view = self.webView
+            if let id = view.contextHighlightId, view.contextText.isEmpty, let highlight = self.model?.highlight(id) {
+                self.model?.copyWithCitation(highlight)
+            } else {
+                self.model?.copyWithCitation(text: view.contextText, chapterId: view.contextChapterId, offset: view.contextOffset)
+            }
+        }
+        webView.highlightLookup = { [weak self] id in self?.model?.highlight(id) }
+        webView.currentHighlightColor = { [weak self] in self?.model?.highlightColor ?? .yellow }
         webView.onSearch = { [weak self] text in self?.model?.searchInBook(text) }
         webView.onLookUp = { [weak self] point in self?.lookUp(at: point) }
         #if DEBUG
@@ -53,15 +66,9 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
         }
     }
 
-    func load(token: String, position: ReadingPosition?, highlights: [Highlight], searchTerms: [String]) {
+    func load(token: String, position: ReadingPosition?, highlights: [Highlight], searchTerms: [String], style: ReadingStyle) {
         let settings = ReaderSettings.shared
-        let style = settings.style(theme: settings.currentTheme)
-        var positionValue: [String: Any] = [:]
-        if let position {
-            positionValue["progress"] = position.progress
-            if let chapterId = position.chapterId { positionValue["chapterId"] = chapterId }
-            if let ratio = position.ratio { positionValue["ratio"] = ratio }
-        }
+        let positionValue: [String: Any] = position.map(Self.dictionary) ?? [:]
         let config: [String: Any] = [
             "contentURL": ResourceURL.content(token: token),
             "position": positionValue,
@@ -101,8 +108,39 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
     func scrollToHref(_ href: String) { call("Gull.scrollToHref(href, null)", ["href": href]) }
     func scrollTo(offset: Double) { call("Gull.scrollToOffset(top)", ["top": offset]) }
     func setSearchTerms(_ terms: [String]) { call("Gull.setSearchTerms(terms)", ["terms": terms]) }
-    func highlightSelection() { call("Gull.highlightSelection()") }
+    func highlightSelection(color: HighlightColor) { call("Gull.highlightSelection(color)", ["color": color.rawValue]) }
     func removeHighlight(_ id: String) { call("Gull.removeHighlight(id)", ["id": id]) }
+
+    func updateHighlight(_ highlight: Highlight) {
+        call("Gull.updateHighlight(id, changes)", [
+            "id": highlight.id, "changes": ["color": highlight.style.rawValue, "note": highlight.note ?? ""],
+        ])
+    }
+
+    func go(to position: ReadingPosition) {
+        call("Gull.goToPosition(position)", ["position": Self.dictionary(position)])
+    }
+
+    /// The highlight's first line in the view's coordinates (below the toolbar), for the note popover.
+    func highlightRect(_ id: String, completion: @escaping (CGRect?) -> Void) {
+        evaluate("return Gull.highlightRect(id)", ["id": id]) { completion(Self.rect($0)) }
+    }
+
+    func snippetAtTop(completion: @escaping (String) -> Void) {
+        evaluate("return Gull.snippetAtTop()") { completion($0 as? String ?? "") }
+    }
+
+    private func evaluate(_ body: String, _ arguments: [String: Any] = [:], completion: @escaping (Any?) -> Void) {
+        guard pageReady else { completion(nil); return }
+        webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { result in
+            switch result {
+            case .success(let value): completion(value)
+            case .failure(let error):
+                NSLog("Gull reader: \(error.localizedDescription)")
+                completion(nil)
+            }
+        }
+    }
 
     /// Shows the system dictionary popover for the selection, as ⌃⌘D does in native text views.
     func lookUpSelection() { showDefinition("return Gull.selectionForLookUp()") }
@@ -136,8 +174,21 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
         call("Gull.jumpToHighlight(id, chapterId)", ["id": highlight.id, "chapterId": highlight.chapterId])
     }
 
+    private static func dictionary(_ position: ReadingPosition) -> [String: Any] {
+        var value: [String: Any] = ["progress": position.progress]
+        if let chapterId = position.chapterId { value["chapterId"] = chapterId }
+        if let ratio = position.ratio { value["ratio"] = ratio }
+        return value
+    }
+
+    private static func position(from value: Any?) -> ReadingPosition? {
+        guard let dict = value as? [String: Any] else { return nil }
+        return ReadingPosition(progress: (dict["progress"] as? NSNumber)?.doubleValue ?? 0,
+                               chapterId: dict["chapterId"] as? String, ratio: (dict["ratio"] as? NSNumber)?.doubleValue)
+    }
+
     private static func dictionary(_ style: ReadingStyle) -> [String: Any] {
-        ["fontFamily": style.font.cssFamily, "fontSize": style.fontSize, "lineHeight": style.lineHeight,
+        ["fontFamily": style.fontFamily, "fontSize": style.fontSize, "lineHeight": style.lineHeight,
          "paraSpacing": style.paraSpacing, "fullWidth": style.fullWidth, "paginated": style.paginated,
          "theme": ["dark": style.theme.isDark, "background": style.theme.background, "text": style.theme.text, "secondary": style.theme.secondary,
                    "accent": style.theme.accent, "border": style.theme.border]]
@@ -150,6 +201,8 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
         ]
         if let prefix = highlight.prefix { value["prefix"] = prefix }
         if let suffix = highlight.suffix { value["suffix"] = suffix }
+        if let note = highlight.note { value["note"] = note }
+        value["color"] = highlight.style.rawValue
         return value
     }
 
@@ -160,7 +213,8 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
             id: id, chapterId: chapterId,
             start: (dict["start"] as? NSNumber)?.intValue ?? 0, end: (dict["end"] as? NSNumber)?.intValue ?? 0,
             text: dict["text"] as? String ?? "", prefix: dict["prefix"] as? String, suffix: dict["suffix"] as? String,
-            createdAt: (dict["createdAt"] as? NSNumber)?.doubleValue ?? Date.now.timeIntervalSince1970 * 1000)
+            createdAt: (dict["createdAt"] as? NSNumber)?.doubleValue ?? Date.now.timeIntervalSince1970 * 1000,
+            note: dict["note"] as? String, color: dict["color"] as? String)
     }
 
     private static func rect(_ value: Any?) -> CGRect? {
@@ -196,20 +250,32 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
                 guard let id = item["id"] as? String, let top = (item["top"] as? NSNumber)?.doubleValue else { return nil }
                 return (id, top)
             }
+            var offsets: [String: Double] = [:]
+            for item in body["highlights"] as? [[String: Any]] ?? [] {
+                if let id = item["id"] as? String, let top = (item["top"] as? NSNumber)?.doubleValue { offsets[id] = top }
+            }
             model.readerLayout(height: number("height"), viewport: number("viewport"),
                                targets: targets.map { (index: $0.0, top: $0.1) },
-                               chapters: chapters.map { (id: $0.0, top: $0.1) })
+                               chapters: chapters.map { (id: $0.0, top: $0.1) },
+                               highlightOffsets: offsets)
         case "scroll":
             let position = ReadingPosition(
                 progress: number("progress"), chapterId: body["chapterId"] as? String, ratio: number("ratio"))
+            let end = ReadingPosition(
+                progress: number("progress"), chapterId: body["endChapterId"] as? String, ratio: number("endRatio"))
             model.readerScrolled(top: number("top"), height: number("height"), viewport: number("viewport"),
-                                 position: position)
+                                 position: position, end: end)
+        case "jumped":
+            if let from = Self.position(from: body["from"]) { model.readerJumped(from: from) }
         case "contextMenu":
             webView.contextHighlightId = body["highlightId"] as? String
             webView.contextText = body["text"] as? String ?? ""
+            webView.contextChapterId = body["chapterId"] as? String
+            webView.contextOffset = (body["offset"] as? NSNumber)?.doubleValue
         case "highlightCreated":
             if let highlight = Self.highlight(from: body["highlight"]) {
-                model.addHighlight(highlight, replacing: body["removedIds"] as? [String] ?? [])
+                model.addHighlight(highlight, replacing: body["removedIds"] as? [String] ?? [],
+                                   offset: (body["top"] as? NSNumber)?.doubleValue)
             }
         case "highlightsRepaired":
             model.repairHighlights((body["highlights"] as? [Any] ?? []).compactMap(Self.highlight(from:)))
@@ -264,17 +330,26 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// Adds "Highlight", "Search in Book" and "Remove Highlight" to the context
-/// menu and drops items that make no sense in a reader (Reload, Back, Forward).
+/// Adds the reader's own items to the context menu — Highlight (with a color
+/// submenu), note, color and removal for an existing highlight, Copy with
+/// Citation, Search in Book — and drops items that make no sense in a reader
+/// (Reload, Back, Forward).
 final class ReaderWebView: WKWebView {
-    var onHighlight: (() -> Void)?
+    var onHighlight: ((HighlightColor?) -> Void)?
     var onRemoveHighlight: ((String) -> Void)?
+    var onSetHighlightColor: ((String, HighlightColor) -> Void)?
+    var onEditNote: ((String) -> Void)?
+    var onCopyCitation: (() -> Void)?
     var onSearch: ((String) -> Void)?
     var onLookUp: ((NSPoint) -> Void)?
-    /// The highlight under the last right-click and the selected text, reported by
-    /// the page just before the menu opens.
+    var highlightLookup: ((String) -> Highlight?)?
+    var currentHighlightColor: (() -> HighlightColor)?
+    /// What the last right-click landed on, reported by the page just before the
+    /// menu opens: a highlight, the selected text, and where it sits in the book.
     var contextHighlightId: String?
     var contextText = ""
+    var contextChapterId: String?
+    var contextOffset: Double?
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
@@ -283,13 +358,24 @@ final class ReaderWebView: WKWebView {
                         "WKMenuItemIdentifierOpenImageInNewWindow", "WKMenuItemIdentifierDownloadImage"]
         for item in menu.items where unwanted.contains(item.identifier?.rawValue ?? "") { menu.removeItem(item) }
         let hasSelection = menu.items.contains { $0.identifier?.rawValue == "WKMenuItemIdentifierCopy" }
+        let hasText = hasSelection && !contextText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         var items: [NSMenuItem] = []
-        if contextHighlightId != nil {
+        if let id = contextHighlightId, let highlight = highlightLookup?(id) {
+            items.append(menuItem(highlight.hasNote ? "Edit Note…" : "Add Note…", "note.text", #selector(editNoteFromMenu)))
+            items.append(HighlightMenus.colorMenu(selected: highlight.style, target: self,
+                                                  action: #selector(colorFromMenu(_:))))
             items.append(menuItem("Remove Highlight", "eraser", #selector(removeHighlightFromMenu)))
         } else if hasSelection {
-            items.append(menuItem("Highlight", "highlighter", #selector(highlightFromMenu)))
+            let highlight = menuItem("Highlight", "highlighter", #selector(highlightFromMenu))
+            items.append(highlight)
+            let color = HighlightMenus.colorMenu(selected: currentHighlightColor?() ?? .yellow, target: self,
+                                                 action: #selector(highlightWithColorFromMenu(_:)), title: "Highlight As")
+            items.append(color)
         }
-        if hasSelection, !contextText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if hasText || contextHighlightId != nil {
+            items.append(menuItem("Copy with Citation", "quote.opening", #selector(copyCitationFromMenu)))
+        }
+        if hasText {
             items.append(menuItem("Search in Book", "magnifyingglass", #selector(searchFromMenu)))
         }
         if !items.isEmpty { menu.insertItem(.separator(), at: 0) }
@@ -298,8 +384,18 @@ final class ReaderWebView: WKWebView {
         while menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.items.count - 1) }
     }
 
-    @objc private func highlightFromMenu() { onHighlight?() }
+    @objc private func highlightFromMenu() { onHighlight?(nil) }
+    @objc private func highlightWithColorFromMenu(_ sender: NSMenuItem) {
+        if let color = sender.representedObject as? String { onHighlight?(HighlightColor(rawValue: color)) }
+    }
     @objc private func removeHighlightFromMenu() { if let id = contextHighlightId { onRemoveHighlight?(id) } }
+    @objc private func editNoteFromMenu() { if let id = contextHighlightId { onEditNote?(id) } }
+    @objc private func colorFromMenu(_ sender: NSMenuItem) {
+        guard let id = contextHighlightId, let raw = sender.representedObject as? String,
+              let color = HighlightColor(rawValue: raw) else { return }
+        onSetHighlightColor?(id, color)
+    }
+    @objc private func copyCitationFromMenu() { onCopyCitation?() }
     @objc private func searchFromMenu() { onSearch?(contextText) }
 
     /// The system Look Up gesture (three-finger tap). WebKit doesn't act on it in an
@@ -309,9 +405,46 @@ final class ReaderWebView: WKWebView {
     }
 
     private func menuItem(_ title: String, _ symbol: String, _ action: Selector) -> NSMenuItem {
+        HighlightMenus.item(title, symbol, action, target: self)
+    }
+}
+
+/// Context-menu pieces the web and PDF readers share.
+enum HighlightMenus {
+    static func item(_ title: String, _ symbol: String?, _ action: Selector, target: AnyObject) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-        item.target = self
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.target = target
+        if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
         return item
+    }
+
+    /// A submenu of highlight colors, each with its swatch, the current one checked.
+    static func colorMenu(selected: HighlightColor, target: AnyObject, action: Selector, title: String = "Color") -> NSMenuItem {
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        parent.image = NSImage(systemSymbolName: "paintpalette", accessibilityDescription: nil)
+        let submenu = NSMenu(title: title)
+        for color in HighlightColor.allCases {
+            let item = NSMenuItem(title: color.label, action: action, keyEquivalent: "")
+            item.target = target
+            item.representedObject = color.rawValue
+            item.state = color == selected ? .on : .off
+            item.image = swatch(color)
+            submenu.addItem(item)
+        }
+        parent.submenu = submenu
+        return parent
+    }
+
+    static func swatch(_ color: HighlightColor) -> NSImage {
+        NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
+            if color == .underline {
+                color.nsColor.setFill()
+                NSBezierPath(roundedRect: NSRect(x: 1, y: 1, width: 10, height: 2.2), xRadius: 1, yRadius: 1).fill()
+            } else {
+                color.nsColor.withAlphaComponent(0.75).setFill()
+                NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            }
+            return true
+        }
     }
 }

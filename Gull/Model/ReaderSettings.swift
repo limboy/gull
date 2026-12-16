@@ -120,7 +120,8 @@ nonisolated struct ReaderTheme: Identifiable, Equatable, Sendable {
 
 /// The reading-style values the reflowable reader applies as CSS variables.
 nonisolated struct ReadingStyle: Equatable, Sendable {
-    var font: ReadingFont
+    /// A CSS `font-family` list.
+    var fontFamily: String
     var fontSize: Double
     var lineHeight: Double
     var paraSpacing: Double
@@ -147,7 +148,10 @@ final class ReaderSettings {
 
     private let defaults = UserDefaults.standard
 
-    var font: ReadingFont { didSet { defaults.set(font.rawValue, forKey: "font") } }
+    /// A `ReadingFont` raw value, or `system:<family>` for an installed font (see `FontChoice`).
+    var font: String { didSet { defaults.set(font, forKey: "font") } }
+    /// A `system:<family>` font for Chinese and Japanese text, or "" to let WebKit choose.
+    var cjkFont: String { didSet { defaults.set(cjkFont, forKey: "cjkFont") } }
     var fontSize: Double { didSet { defaults.set(fontSize, forKey: "fontSize") } }
     var lineHeight: Double { didSet { defaults.set(lineHeight, forKey: "lineHeight") } }
     var paraSpacing: Double { didSet { defaults.set(paraSpacing, forKey: "paraSpacing") } }
@@ -164,11 +168,12 @@ final class ReaderSettings {
 
     private init() {
         defaults.register(defaults: [
-            "font": ReadingFont.charter.rawValue, "fontSize": 16.0, "lineHeight": 1.8, "paraSpacing": 0.6,
+            "font": ReadingFont.charter.rawValue, "cjkFont": "", "fontSize": 16.0, "lineHeight": 1.8, "paraSpacing": 0.6,
             "fullWidth": false, "paginated": false, "chapterScrollbar": true, "pdfZoom": "fit-width",
             "appearance": AppearanceMode.auto.rawValue, "lightTheme": "paper", "darkTheme": "night",
         ])
-        font = ReadingFont(rawValue: defaults.string(forKey: "font") ?? "") ?? .charter
+        font = defaults.string(forKey: "font").flatMap(Self.validFont) ?? ReadingFont.charter.rawValue
+        cjkFont = defaults.string(forKey: "cjkFont").flatMap { FontChoice.systemFamily(of: $0) == nil ? nil : $0 } ?? ""
         fontSize = Self.nearest(Self.fontSizes, defaults.double(forKey: "fontSize"))
         lineHeight = Self.nearest(Self.lineHeights, defaults.double(forKey: "lineHeight"))
         paraSpacing = Self.nearest(Self.paragraphSpacings, defaults.double(forKey: "paraSpacing"))
@@ -206,15 +211,26 @@ final class ReaderSettings {
         options.min { abs($0.value - value) < abs($1.value - value) }?.value ?? options[0].value
     }
 
-    func style(theme: ReaderTheme) -> ReadingStyle {
-        ReadingStyle(font: font, fontSize: fontSize, lineHeight: lineHeight, paraSpacing: paraSpacing,
-                     fullWidth: fullWidth, paginated: paginated, theme: theme)
+    private static func validFont(_ id: String) -> String? {
+        ReadingFont(rawValue: id) != nil || FontChoice.systemFamily(of: id).map({ !$0.isEmpty }) == true ? id : nil
     }
 
-    /// Steps the font size through the menu's sizes (⌘+ / ⌘−).
-    func stepFontSize(_ direction: Int) {
-        let values = Self.fontSizes.map(\.value)
-        guard let index = values.firstIndex(of: fontSize) else { return }
-        fontSize = values[max(0, min(values.count - 1, index + direction))]
+    /// The global typography, before any book's own overrides.
+    var layout: BookLayout {
+        BookLayout(font: font, cjkFont: cjkFont, fontSize: fontSize, lineHeight: lineHeight,
+                   paraSpacing: paraSpacing, fullWidth: fullWidth, paginated: paginated)
+    }
+
+    static func style(layout: BookLayout, theme: ReaderTheme) -> ReadingStyle {
+        ReadingStyle(fontFamily: FontChoice.cssFamily(font: layout.font, cjk: layout.cjkFont),
+                     fontSize: layout.fontSize, lineHeight: layout.lineHeight, paraSpacing: layout.paraSpacing,
+                     fullWidth: layout.fullWidth, paginated: layout.paginated, theme: theme)
+    }
+
+    /// The next of the menu's font sizes up or down from `size` (⌘+ / ⌘−).
+    static func steppedFontSize(_ size: Double, _ direction: Int) -> Double {
+        let values = fontSizes.map(\.value)
+        guard let index = values.firstIndex(of: nearest(fontSizes, size)) else { return size }
+        return values[max(0, min(values.count - 1, index + direction))]
     }
 }

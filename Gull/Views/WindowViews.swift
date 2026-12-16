@@ -111,9 +111,12 @@ extension View {
 }
 
 /// The toolbar's reading settings: typography for reflowable books, page zoom for PDFs.
+/// Typography edits go to the global settings, or to this book alone once
+/// "This Book Only" is on.
 struct ReadingSettingsMenu: View {
-    let model: ReaderModel
+    @Bindable var model: ReaderModel
     @Bindable private var settings = ReaderSettings.shared
+    @Bindable private var bookSettings = BookSettingsStore.shared
 
     var body: some View {
         Menu {
@@ -125,25 +128,36 @@ struct ReadingSettingsMenu: View {
                 }
                 .pickerStyle(.inline)
             } else {
-                Toggle("Paginated", isOn: $settings.paginated)
-                Toggle("Full Width", isOn: $settings.fullWidth)
-                Divider()
-                Picker(selection: $settings.font) {
-                    ForEach(ReadingFont.allCases) { Text($0.label).tag($0) }
-                } label: {
-                    Label("Font", systemImage: "textformat")
+                Section(model.usesBookSettings ? "Settings for This Book" : "Settings for All Books") {
+                    Toggle("This Book Only", isOn: Binding(
+                        get: { model.usesBookSettings },
+                        set: { model.usesBookSettings = $0 }))
+                        .disabled(!model.hasBook)
+                    if model.usesBookSettings {
+                        Button("Match All Books") {
+                            model.usesBookSettings = false
+                            model.usesBookSettings = true
+                        }
+                        .disabled(bookSettings.overrides(for: model.highlightKey)?.isEmpty ?? true)
+                    }
                 }
-                Picker(selection: $settings.fontSize) {
+                Divider()
+                Toggle("Paginated", isOn: model.layoutBinding(\.paginated, \.paginated, \.paginated))
+                Toggle("Full Width", isOn: model.layoutBinding(\.fullWidth, \.fullWidth, \.fullWidth))
+                Divider()
+                FontMenu(selection: model.layoutBinding(\.font, \.font, \.font),
+                         cjkSelection: model.layoutBinding(\.cjkFont, \.cjkFont, \.cjkFont))
+                Picker(selection: model.layoutBinding(\.fontSize, \.fontSize, \.fontSize)) {
                     ForEach(ReaderSettings.fontSizes, id: \.value) { Text($0.label).tag($0.value) }
                 } label: {
                     Label("Font Size", systemImage: "textformat.size")
                 }
-                Picker(selection: $settings.lineHeight) {
+                Picker(selection: model.layoutBinding(\.lineHeight, \.lineHeight, \.lineHeight)) {
                     ForEach(ReaderSettings.lineHeights, id: \.value) { Text($0.label).tag($0.value) }
                 } label: {
                     Label("Line Height", systemImage: "arrow.up.and.down.text.horizontal")
                 }
-                Picker(selection: $settings.paraSpacing) {
+                Picker(selection: model.layoutBinding(\.paraSpacing, \.paraSpacing, \.paraSpacing)) {
                     ForEach(ReaderSettings.paragraphSpacings, id: \.value) { Text($0.label).tag($0.value) }
                 } label: {
                     Label("Paragraphs", systemImage: "text.justify.left")
@@ -153,5 +167,46 @@ struct ReadingSettingsMenu: View {
             Label("Reading Settings", systemImage: "textformat.size")
         }
         .help("Reading Settings")
+    }
+}
+
+/// Font and CJK font choices: the bundled fonts, then any installed family.
+private struct FontMenu: View {
+    @Binding var selection: String
+    @Binding var cjkSelection: String
+
+    var body: some View {
+        Menu {
+            Picker("Font", selection: $selection) {
+                ForEach(ReadingFont.allCases) { Text($0.label).tag($0.rawValue) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            Divider()
+            Picker("Chinese & Japanese Fonts", selection: $selection) {
+                ForEach(SystemFonts.cjk, id: \.self) { Text(SystemFonts.displayName($0)).tag(FontChoice.id(forSystemFamily: $0)) }
+            }
+            Picker("All Fonts", selection: $selection) {
+                ForEach(SystemFonts.all, id: \.self) { Text($0).tag(FontChoice.id(forSystemFamily: $0)) }
+            }
+        } label: {
+            Label("Font: \(FontChoice.label(for: selection))", systemImage: "textformat")
+        }
+        Menu {
+            Picker("CJK Font", selection: $cjkSelection) {
+                Text("Automatic").tag(FontChoice.automaticCJK)
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            Divider()
+            Picker("CJK Fonts", selection: $cjkSelection) {
+                ForEach(SystemFonts.cjk, id: \.self) { Text(SystemFonts.displayName($0)).tag(FontChoice.id(forSystemFamily: $0)) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Label("Chinese & Japanese Text: \(cjkSelection.isEmpty ? "Automatic" : SystemFonts.displayName(FontChoice.label(for: cjkSelection)))",
+                  systemImage: "character.textbox")
+        }
     }
 }

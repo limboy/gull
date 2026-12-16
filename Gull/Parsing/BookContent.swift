@@ -47,6 +47,8 @@ nonisolated struct ReflowableBook: Sendable {
     var css: String
     var toc: [TocItem]
     var resources: any BookResourceProvider
+    /// The book's creators, joined ("" when it names none).
+    var author = ""
 }
 
 /// Serves the images a book's markup references through the `gull://` scheme.

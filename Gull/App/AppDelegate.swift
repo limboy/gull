@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LibraryStore.shared.flush()
         HighlightStore.shared.flush()
         PositionStore.shared.flush()
+        BookmarkStore.shared.flush()
+        BookSettingsStore.shared.flush()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -181,16 +183,20 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSMenu
     @objc func showContents(_ sender: Any?) { model.openPanel = .toc }
     @objc func showHighlights(_ sender: Any?) { model.openPanel = .highlights }
     @objc func findInBook(_ sender: Any?) { model.focusSearch() }
+    @objc func showBookmarks(_ sender: Any?) { model.openPanel = .bookmarks }
+    @objc func goBack(_ sender: Any?) { model.goBack() }
+    @objc func goForward(_ sender: Any?) { model.goForward() }
+    @objc func toggleBookmark(_ sender: Any?) { model.toggleBookmark() }
     @objc func highlightSelectionCommand(_ sender: Any?) { model.highlightSelection() }
     @objc func lookUpSelectionCommand(_ sender: Any?) { model.lookUpSelection() }
 
     @objc func addBookFolder(_ sender: Any?) { LibraryStore.shared.addFolderFromPanel(window: window) }
 
-    @objc func biggerText(_ sender: Any?) { ReaderSettings.shared.stepFontSize(1) }
-    @objc func smallerText(_ sender: Any?) { ReaderSettings.shared.stepFontSize(-1) }
+    @objc func biggerText(_ sender: Any?) { model.stepFontSize(1) }
+    @objc func smallerText(_ sender: Any?) { model.stepFontSize(-1) }
     @objc func toggleChapterScrollbar(_ sender: Any?) { ReaderSettings.shared.chapterScrollbar.toggle() }
-    @objc func toggleFullWidth(_ sender: Any?) { ReaderSettings.shared.fullWidth.toggle() }
-    @objc func togglePaginated(_ sender: Any?) { ReaderSettings.shared.paginated.toggle() }
+    @objc func toggleFullWidth(_ sender: Any?) { model.toggleFullWidth() }
+    @objc func togglePaginated(_ sender: Any?) { model.togglePaginated() }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let settings = ReaderSettings.shared
@@ -201,7 +207,14 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSMenu
         case #selector(addBookFolder(_:)):
             return kind == .library
         case #selector(highlightSelectionCommand(_:)), #selector(lookUpSelectionCommand(_:)), #selector(findInBook(_:)),
-             #selector(showContents(_:)), #selector(showHighlights(_:)):
+             #selector(showContents(_:)), #selector(showHighlights(_:)), #selector(showBookmarks(_:)):
+            return model.hasBook
+        case #selector(goBack(_:)):
+            return model.canGoBack
+        case #selector(goForward(_:)):
+            return model.canGoForward
+        case #selector(toggleBookmark(_:)):
+            item.title = model.visibleBookmarks.isEmpty ? "Add Bookmark" : "Remove Bookmark"
             return model.hasBook
         case #selector(biggerText(_:)), #selector(smallerText(_:)):
             return !model.isPDF
@@ -209,10 +222,10 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSMenu
             item.state = settings.chapterScrollbar ? .on : .off
             return true
         case #selector(toggleFullWidth(_:)):
-            item.state = settings.fullWidth ? .on : .off
+            item.state = model.layout.fullWidth ? .on : .off
             return !model.isPDF
         case #selector(togglePaginated(_:)):
-            item.state = settings.paginated ? .on : .off
+            item.state = model.layout.paginated ? .on : .off
             return !model.isPDF
         default:
             return true

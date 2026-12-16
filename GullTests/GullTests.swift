@@ -165,7 +165,7 @@ import Testing
              """),
             ("OEBPS/content.opf", """
              <?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0">
-             <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test Book</dc:title><dc:identifier>id-1</dc:identifier><dc:language>en</dc:language></metadata>
+             <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test Book</dc:title><dc:creator>Ada  Lovelace</dc:creator><dc:creator>Ada Lovelace</dc:creator><dc:creator>Charles Babbage</dc:creator><dc:identifier>id-1</dc:identifier><dc:language>en</dc:language></metadata>
              <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
              <item id="cover" href="titlepage.xhtml" media-type="application/xhtml+xml"/>
              <item id="c1" href="text/c1.xhtml" media-type="application/xhtml+xml"/>
@@ -225,6 +225,7 @@ import Testing
         let book = try EPUBParser.parse(url: url, token: "tok")
         #expect(book.title == "Test Book")
         #expect(book.identifier == "id-1")
+        #expect(book.author == "Ada Lovelace, Charles Babbage")
         #expect(book.chapters.count == 2)
         #expect(book.chapters[1].href == "text/c1.xhtml")
         #expect(book.toc.first?.title == "Chapter One")
@@ -254,5 +255,108 @@ import Testing
         let text = try #require(document.rootElement()?.stringValue)
         #expect(text.contains("中文测试"))
         #expect(text.contains("café"))
+    }
+}
+
+@Suite struct HighlightLoopTests {
+    private func highlight(_ id: String, _ text: String, note: String? = nil, color: String? = nil) -> Highlight {
+        Highlight(id: id, chapterId: "c1", start: 0, end: text.count, text: text, prefix: nil, suffix: nil,
+                  createdAt: 0, note: note, color: color)
+    }
+
+    @Test func olderHighlightsDecodeAsYellowWithoutNotes() throws {
+        let json = #"{"id":"a","chapterId":"c1","start":1,"end":4,"text":"abc","createdAt":5}"#
+        let decoded = try JSONDecoder().decode(Highlight.self, from: Data(json.utf8))
+        #expect(decoded.style == .yellow)
+        #expect(!decoded.hasNote)
+        // A color this version doesn't know still loads.
+        let future = #"{"id":"a","chapterId":"c1","start":1,"end":4,"text":"abc","createdAt":5,"color":"teal"}"#
+        #expect(try JSONDecoder().decode(Highlight.self, from: Data(future.utf8)).style == .yellow)
+    }
+
+    @Test func markdownGroupsBySectionWithNotes() {
+        let markdown = HighlightExport.markdown(
+            title: "A \"Book\"", author: "Ada Lovelace",
+            groups: [
+                .init(title: "Chapter One", highlights: [highlight("1", "First line\nsecond line", note: "My thought\nmore")]),
+                .init(title: "", highlights: [highlight("2", "Loose")]),
+            ],
+            exportedAt: Date(timeIntervalSince1970: 0))
+        #expect(markdown.hasPrefix("---\ntitle: \"A \\\"Book\\\"\"\nauthor: \"Ada Lovelace\"\nhighlights: 2\nexported: 1970-01-01\n"))
+        #expect(markdown.contains("# A \"Book\"\n\n*Ada Lovelace*"))
+        #expect(markdown.contains("## Chapter One\n\n> First line\n> second line\n\nMy thought\nmore\n"))
+        #expect(markdown.contains("## Highlights\n\n> Loose\n"))
+    }
+
+    @Test func citationNamesTheSource() {
+        #expect(HighlightExport.citation(text: "  To be,\n  or not ", title: "Hamlet", author: "Shakespeare", chapter: "Act III")
+            == "“To be,\nor not”\n— Shakespeare, Hamlet, Act III")
+        #expect(HighlightExport.citation(text: "x", title: "Hamlet", author: "", chapter: "Hamlet") == "“x”\n— Hamlet")
+        #expect(HighlightExport.fileName(title: "A/B: C?") == "A B C – Highlights.md")
+    }
+}
+
+@Suite struct NavigationHistoryTests {
+    private func at(_ chapter: String, _ ratio: Double) -> ReadingPosition {
+        ReadingPosition(progress: 0, chapterId: chapter, ratio: ratio)
+    }
+
+    @Test func backAndForwardRetraceJumps() {
+        var history = NavigationHistory()
+        history.recordJump(from: at("a", 0.1))
+        history.recordJump(from: at("b", 0.5))
+        #expect(history.goBack(from: at("c", 0)) == at("b", 0.5))
+        #expect(history.goBack(from: at("b", 0.5)) == at("a", 0.1))
+        #expect(!history.canGoBack)
+        #expect(history.goForward(from: at("a", 0.1)) == at("b", 0.5))
+        #expect(history.goForward(from: at("b", 0.5)) == at("c", 0))
+        // A new jump forgets the way forward.
+        _ = history.goBack(from: at("c", 0))
+        history.recordJump(from: at("b", 0.5))
+        #expect(!history.canGoForward)
+    }
+
+    @Test func repeatedPlacesAreOneStep() {
+        var history = NavigationHistory()
+        history.recordJump(from: at("a", 0.1))
+        history.recordJump(from: at("a", 0.1005))
+        #expect(history.back.count == 1)
+        for index in 0..<80 { history.recordJump(from: at("c\(index)", 0)) }
+        #expect(history.back.count == NavigationHistory.limit)
+    }
+}
+
+@Suite struct BookSettingsTests {
+    @Test func overridesApplyOnlyWhereSet() {
+        let global = BookLayout(font: "charter", cjkFont: "", fontSize: 16, lineHeight: 1.8, paraSpacing: 0.6,
+                                fullWidth: false, paginated: false)
+        var overrides = LayoutOverrides()
+        #expect(global.applying(overrides) == global)
+        overrides.fontSize = 19
+        overrides.paginated = true
+        let layout = global.applying(overrides)
+        #expect(layout.fontSize == 19 && layout.paginated)
+        #expect(layout.font == "charter" && layout.lineHeight == 1.8)
+        let decoded = try? JSONDecoder().decode(LayoutOverrides.self, from: JSONEncoder().encode(overrides))
+        #expect(decoded == overrides)
+    }
+
+    @Test func fontFamiliesStackChosenThenCJKThenFallback() {
+        #expect(FontChoice.cssFamily(font: "charter", cjk: "") == ReadingFont.charter.cssFamily)
+        #expect(FontChoice.cssFamily(font: "charter", cjk: "system:Songti SC")
+            == "'Songti SC', \(ReadingFont.charter.cssFamily)")
+        #expect(FontChoice.cssFamily(font: "system:Kai'ti;SC", cjk: "")
+            == "'KaitiSC', \(ReadingFont.systemSans.cssFamily)")
+        #expect(ReaderSettings.steppedFontSize(16, 1) == 19)
+        #expect(ReaderSettings.steppedFontSize(22, 1) == 22)
+    }
+
+    @Test func chapterTitlesInheritAcrossSplitFiles() {
+        let toc = [FlatTocItem(id: 0, title: "One", level: 1, href: "a.xhtml#x"),
+                   FlatTocItem(id: 1, title: "One again", level: 2, href: "a.xhtml#y"),
+                   FlatTocItem(id: 2, title: "Two", level: 1, href: "c.xhtml")]
+        let titles = ReaderModel.chapterTitles(chapters: [("cover", "cover.xhtml"), ("a", "a.xhtml"), ("b", "b.xhtml"), ("c", "c.xhtml")],
+                                               toc: toc)
+        #expect(titles == ["cover": "", "a": "One", "b": "One", "c": "Two"])
     }
 }

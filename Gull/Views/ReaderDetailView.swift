@@ -20,7 +20,7 @@ struct ReaderDetailView: View {
     private var theme: ReaderTheme { settings.theme(dark: colorScheme == .dark) }
 
     private var settingsKey: SettingsKey {
-        SettingsKey(style: settings.style(theme: theme), chapterScrollbar: settings.chapterScrollbar, zoom: settings.pdfZoom)
+        SettingsKey(style: model.readingStyle(theme: theme), chapterScrollbar: settings.chapterScrollbar, zoom: settings.pdfZoom)
     }
 
     private var showsScrollbar: Bool {
@@ -38,12 +38,29 @@ struct ReaderDetailView: View {
             // Inside the safe area: with `obscuredContentInsets`, WebKit's client
             // coordinates start below the toolbar too.
             .overlay { FootnoteOverlay(model: model) }
+            .overlay { NoteEditorOverlay(model: model) }
+            .overlay(alignment: .bottom) {
+                if model.showsNavigationHint && model.hasBook {
+                    NavigationHint(model: model)
+                        .padding(.bottom, 18)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: model.showsNavigationHint)
+            .overlay(alignment: .topTrailing) {
+                if model.hasBook && !model.visibleBookmarks.isEmpty {
+                    BookmarkRibbon { model.toggleBookmark() }
+                        .padding(.trailing, showsScrollbar ? 26 : 14)
+                }
+            }
             // Over the book rather than beside it, so the book (and the toolbar's blur
             // of it) spans the full width. A PDF reserves the strip as an inset; a page
             // already has the room in its side padding.
             .overlay(alignment: .trailing) {
                 if showsScrollbar {
-                    ChapterScrollbar(map: model.scrollMap) { model.scrollTo(offset: $0) }
+                    ChapterScrollbar(map: model.scrollMap, onJumpStart: { model.scrollbarJumpBegan() }) {
+                        model.scrollTo(offset: $0)
+                    }
                         .padding(.vertical, 12)
                         .padding(.trailing, 8)
                 }
@@ -174,6 +191,160 @@ private struct FootnoteOverlay: View {
     }
 }
 
+// MARK: - Notes
+
+/// The note editor, a popover on the highlight being annotated.
+private struct NoteEditorOverlay: View {
+    @Bindable var model: ReaderModel
+
+    var body: some View {
+        GeometryReader { _ in
+            if let editor = model.noteEditor {
+                Color.clear
+                    .frame(width: max(editor.rect.width, 1), height: max(editor.rect.height, 1))
+                    .popover(isPresented: Binding(
+                        get: { model.noteEditor?.id == editor.id },
+                        set: { if !$0, model.noteEditor?.id == editor.id { model.noteEditor = nil } }
+                    ), arrowEdge: .bottom) {
+                        NoteEditor(model: model, highlightId: editor.highlightId)
+                    }
+                    .position(x: editor.rect.midX, y: editor.rect.midY)
+            }
+        }
+        .allowsHitTesting(model.noteEditor != nil)
+    }
+}
+
+/// Edits one highlight's note. It saves as it closes, and the note stays empty
+/// (no marker in the page) if nothing was written.
+private struct NoteEditor: View {
+    let model: ReaderModel
+    let highlightId: String
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let highlight = model.highlight(highlightId)
+        VStack(alignment: .leading, spacing: 10) {
+            if let highlight {
+                HStack(alignment: .top, spacing: 8) {
+                    HighlightBar(color: highlight.style)
+                    Text(highlight.text)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            TextEditor(text: $text)
+                .font(.system(size: 13))
+                .scrollContentBackground(.hidden)
+                .focused($focused)
+                .frame(minHeight: 90, maxHeight: 220)
+                .padding(6)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("Add a note")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .allowsHitTesting(false)
+                    }
+                }
+            HStack {
+                Text("⌘↩ to save").font(.caption).foregroundStyle(.tertiary)
+                Spacer()
+                Button("Done") { model.noteEditor = nil }
+                    .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+        .onAppear {
+            text = highlight?.note ?? ""
+            focused = true
+        }
+        .onDisappear { model.setHighlightNote(highlightId, text) }
+    }
+}
+
+/// The colored stripe beside a highlight's text in lists and popovers.
+struct HighlightBar: View {
+    let color: HighlightColor
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 1.5)
+            .fill(Color(nsColor: color.nsColor).opacity(color == .underline ? 0.9 : 0.75))
+            .frame(width: 3)
+    }
+}
+
+// MARK: - Back / Forward
+
+/// The capsule that appears after a jump, offering the way back (⌘[) and forward (⌘]).
+private struct NavigationHint: View {
+    @Bindable var model: ReaderModel
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button { model.goBack() } label: {
+                Label("Back", systemImage: "chevron.backward")
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .contentShape(Capsule())
+            }
+            .disabled(!model.canGoBack)
+            .help("Go Back (⌘[)")
+            Divider().frame(height: 14)
+            Button { model.goForward() } label: {
+                Label("Forward", systemImage: "chevron.forward")
+                    .labelStyle(TrailingIconLabelStyle())
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .contentShape(Capsule())
+            }
+            .disabled(!model.canGoForward)
+            .help("Go Forward (⌘])")
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 12, weight: .medium))
+        .padding(.horizontal, 4)
+        .glassEffect(.regular, in: .capsule)
+        .onHover { model.navigationHintHovered($0) }
+    }
+}
+
+private struct TrailingIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.title
+            configuration.icon
+        }
+    }
+}
+
+// MARK: - Bookmarks
+
+/// A ribbon in the corner while a bookmarked place is on screen; clicking it removes the bookmark.
+private struct BookmarkRibbon: View {
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: hovered ? "bookmark.slash.fill" : "bookmark.fill")
+                .font(.system(size: 16))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 24, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("Remove Bookmark (⌘B)")
+        .accessibilityLabel("Remove bookmark")
+    }
+}
+
 // MARK: - Chapter scrollbar
 
 /// The segmented scrollbar that maps the whole book: one segment per TOC
@@ -181,9 +352,11 @@ private struct FootnoteOverlay: View {
 /// drag to jump; hover to see the chapter name.
 struct ChapterScrollbar: View {
     let map: ScrollMap
+    var onJumpStart: () -> Void = {}
     let onJump: (Double) -> Void
 
     @State private var hover: (title: String, y: CGFloat)?
+    @State private var dragging = false
 
     private struct Bar {
         var y: CGFloat
@@ -260,9 +433,13 @@ struct ChapterScrollbar: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 guard let target = bar(at: value.location.y, in: bars) else { return }
+                if !dragging {
+                    dragging = true
+                    onJumpStart()
+                }
                 let within = max(0, min(1, Double((value.location.y - target.y) / max(target.height, 1))))
                 onJump(target.top + target.span * within)
-            })
+            }.onEnded { _ in dragging = false })
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location):

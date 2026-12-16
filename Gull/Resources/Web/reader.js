@@ -126,6 +126,7 @@
   async function load(config) {
     const current = ++generation;
     ready = false;
+    closeLightbox();
     content.classList.remove('ready');
     content.textContent = '';
     sections = [];
@@ -246,6 +247,7 @@
     }
     for (const img of section.querySelectorAll('img')) {
       if (!img.getAttribute('src')) { img.classList.add('image-missing'); continue; }
+      if (!img.classList.contains('epub-footnote') && !img.closest('a')) img.classList.add('zoomable');
       img.decoding = 'async';
       if (img.complete && img.naturalWidth > 0) img.classList.add('image-loaded');
     }
@@ -327,6 +329,12 @@
     if (rect) return rect;
     const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
     return el.getBoundingClientRect();
+  }
+
+  /** Where a range starts, as a position. */
+  function positionOfRange(range) {
+    const rect = rangeRect(range);
+    return paginated ? rect.left - content.getBoundingClientRect().left : rect.top + window.scrollY;
   }
 
   /**
@@ -448,7 +456,7 @@
   // Arrow keys, space, Page Up/Down, Home and End turn pages. Shift-arrows are
   // left alone (they extend a selection), as is anything with a modifier.
   document.addEventListener('keydown', (event) => {
-    if (!paginated || !ready || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!paginated || !ready || lightboxOpen || event.metaKey || event.ctrlKey || event.altKey) return;
     let target = null;
     switch (event.key) {
       case 'ArrowRight': case 'ArrowDown': case 'PageDown':
@@ -478,7 +486,7 @@
   let wheelSpent = false;
   let wheelTimer = null;
   window.addEventListener('wheel', (event) => {
-    if (!paginated) return;
+    if (!paginated || lightboxOpen) return;
     event.preventDefault();
     if (!ready || event.ctrlKey) return;
     clearTimeout(wheelTimer);
@@ -530,13 +538,28 @@
       viewport: viewLength(),
       targets,
       chapters: sections.map(section => ({ id: chapterIdOf(section), top: sectionStart(section) })),
+      highlights: highlightPositions(),
     });
+  }
+
+  /** Where each highlight starts, so the native list can file it under its TOC entry. */
+  function highlightPositions() {
+    const seen = new Set();
+    const result = [];
+    for (const mark of content.querySelectorAll('mark.reader-highlight')) {
+      const id = mark.dataset.highlightId;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      result.push({ id, top: positionOf(mark) });
+    }
+    return result;
   }
 
   let scrollFrame = null;
   function reportScroll() {
     if (!ready) return;
     const anchor = currentAnchor();
+    const end = anchorAt(viewPosition() + viewLength() - (paginated ? COLUMN_GAP : 1));
     const top = viewPosition();
     const max = maxPosition();
     post({
@@ -547,7 +570,58 @@
       progress: max > 0 ? Math.min(1, top / max) : 0,
       chapterId: anchor ? chapterIdOf(anchor.section) : null,
       ratio: anchor ? anchor.ratio : 0,
+      endChapterId: end ? chapterIdOf(end.section) : null,
+      endRatio: end ? end.ratio : 0,
     });
+  }
+
+  /** The reader's place, as the native side stores it. */
+  function currentPosition() {
+    const anchor = (paginated && spreadAnchor) || currentAnchor();
+    const max = maxPosition();
+    return {
+      progress: max > 0 ? Math.min(1, viewPosition() / max) : 0,
+      chapterId: anchor && anchor.section ? chapterIdOf(anchor.section) : null,
+      ratio: anchor ? anchor.ratio || 0 : 0,
+    };
+  }
+
+  /** Returns to a stored place (Go Back / Forward, a bookmark). */
+  function goToPosition(position) {
+    if (!ready) return;
+    restorePosition(position);
+    if (!paginated) viewMoved();
+  }
+
+  const BLOCKS = 'p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th, dt, dd, figcaption, section';
+
+  /** The first words at the top of the view, to label a bookmark. */
+  function snippetAtTop() {
+    const box = (paginated ? pages : content).getBoundingClientRect();
+    const top = paginated ? box.top : 0;
+    const bottom = paginated ? box.top + content.clientHeight : window.innerHeight;
+    for (let y = top + 4; y < bottom; y += 12) {
+      for (const dx of [2, 24, 64]) {
+        const caret = document.caretRangeFromPoint(box.left + dx, y);
+        if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE || !content.contains(caret.startContainer)) continue;
+        const section = caret.startContainer.parentElement.closest('section.gull-chapter');
+        if (!section) continue;
+        // Walk on from the line at the top, with a space between blocks (a heading and its paragraph).
+        const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
+        walker.currentNode = caret.startContainer;
+        let text = '';
+        let block = null;
+        for (let node = walker.currentNode; node && text.length < 140; node = walker.nextNode()) {
+          const parent = node.parentElement && node.parentElement.closest(BLOCKS);
+          if (block && parent !== block) text += ' ';
+          block = parent;
+          text += node.nodeValue;
+        }
+        text = text.replace(/\s+/g, ' ').trim();
+        if (text) return text.slice(0, 140);
+      }
+    }
+    return '';
   }
 
   /** The view scrolled or turned a page: report it (once a frame) and close any footnote. */
@@ -629,7 +703,11 @@
 
   content.addEventListener('click', (event) => {
     const link = event.target.closest('a');
-    if (!link) return;
+    if (!link) {
+      const figure = zoomableAt(event.target);
+      if (figure && window.getSelection().isCollapsed) openLightbox(figure);
+      return;
+    }
     const href = link.getAttribute('href');
     event.preventDefault();
     if (!href) return;
@@ -654,8 +732,247 @@
     }
 
     const section = link.closest('section.gull-chapter');
-    scrollToHref(href, section ? chapterIdOf(section) : null);
+    const from = currentPosition();
+    if (scrollToHref(href, section ? chapterIdOf(section) : null)) post({ type: 'jumped', from });
   });
+
+
+  // --- Lightbox ----------------------------------------------------------------
+  // Images (click) and tables (the button that appears over them) open in a
+  // layer over the page, at their own size: in a spread they are squeezed into
+  // half the window. The wheel or a pinch zooms around the pointer, dragging
+  // pans, double-click toggles between fitting and actual size, Escape closes.
+  // The layer lives outside #content, so it never shifts highlight offsets.
+
+  const lightbox = document.createElement('div');
+  lightbox.id = 'lightbox';
+  lightbox.setAttribute('role', 'dialog');
+  lightbox.setAttribute('aria-modal', 'true');
+  const stage = document.createElement('div');
+  stage.className = 'lightbox-stage';
+  const closeButton = document.createElement('button');
+  closeButton.className = 'lightbox-close';
+  closeButton.setAttribute('aria-label', 'Close');
+  closeButton.title = 'Close (Esc)';
+  lightbox.append(stage, closeButton);
+  document.body.appendChild(lightbox);
+
+  const tableButton = document.createElement('button');
+  tableButton.id = 'table-zoom';
+  tableButton.setAttribute('aria-label', 'Enlarge Table');
+  tableButton.title = 'Enlarge Table';
+  document.body.appendChild(tableButton);
+
+  let lightboxOpen = false;
+  let lightboxItem = null;
+  let view = { x: 0, y: 0, scale: 1 };
+  let fitView = null;
+  let hoveredTable = null;
+
+  const MIN_IMAGE_SIZE = 40;
+
+  /** The image, picture-bearing SVG, or table a click should enlarge, if any. */
+  function zoomableAt(target) {
+    if (!(target instanceof Element)) return null;
+    const img = target.closest('img');
+    if (img) {
+      if (img.classList.contains('epub-footnote') || img.classList.contains('image-missing')) return null;
+      return img.naturalWidth >= MIN_IMAGE_SIZE || img.naturalHeight >= MIN_IMAGE_SIZE ? img : null;
+    }
+    const svg = target.closest('svg');
+    return svg && svg.querySelector('image') ? svg : null;
+  }
+
+  function applyView() {
+    if (!lightboxItem) return;
+    lightboxItem.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+  }
+
+  function itemSize() {
+    if (lightboxItem instanceof HTMLImageElement) {
+      return { width: lightboxItem.naturalWidth || 1, height: lightboxItem.naturalHeight || 1 };
+    }
+    return { width: lightboxItem.offsetWidth || 1, height: lightboxItem.offsetHeight || 1 };
+  }
+
+  /** Fits the item in the window: pictures may grow (to 2x), tables only shrink, and not past legibility. */
+  function computeFit() {
+    const margin = 48;
+    const width = Math.max(1, window.innerWidth - margin * 2);
+    const height = Math.max(1, window.innerHeight - margin * 2);
+    const size = itemSize();
+    const isTable = !(lightboxItem instanceof HTMLImageElement) && !(lightboxItem instanceof SVGElement);
+    let scale = Math.min(width / size.width, height / size.height);
+    scale = isTable ? Math.max(0.6, Math.min(1, width / size.width)) : Math.min(2, scale);
+    const scaledHeight = size.height * scale;
+    return {
+      scale,
+      x: (window.innerWidth - size.width * scale) / 2,
+      // A table taller than the window starts at its top, to be dragged up.
+      y: scaledHeight > height ? margin : (window.innerHeight - scaledHeight) / 2,
+    };
+  }
+
+  function zoomAt(factor, cx, cy) {
+    const scale = Math.max(0.1, Math.min(10, view.scale * factor));
+    const ratio = scale / view.scale;
+    view = { scale, x: cx - (cx - view.x) * ratio, y: cy - (cy - view.y) * ratio };
+    applyView();
+  }
+
+  function openLightbox(element) {
+    let item;
+    if (element instanceof HTMLImageElement) {
+      item = new Image();
+      item.src = element.currentSrc || element.src;
+      item.alt = element.alt || '';
+    } else if (element instanceof SVGElement) {
+      item = element.cloneNode(true);
+      const box = element.getBoundingClientRect();
+      item.setAttribute('width', String(Math.round(box.width)));
+      item.setAttribute('height', String(Math.round(box.height)));
+      item.style.cssText = '';
+    } else {
+      item = document.createElement('div');
+      item.className = 'lightbox-doc';
+      const table = element.cloneNode(true);
+      table.removeAttribute('style');
+      item.appendChild(table);
+    }
+    for (const el of [item, ...item.querySelectorAll('[id]')]) el.removeAttribute && el.removeAttribute('id');
+    item.classList.add('lightbox-item');
+    item.draggable = false;
+    stage.textContent = '';
+    stage.appendChild(item);
+    lightboxItem = item;
+    lightboxOpen = true;
+    hideTableButton();
+    post({ type: 'dismissFootnote' });
+    window.getSelection().removeAllRanges();
+    lightbox.classList.add('open');
+
+    const place = () => {
+      if (lightboxItem !== item) return;
+      fitView = computeFit();
+      view = { ...fitView };
+      applyView();
+      item.classList.add('placed');
+    };
+    if (item instanceof HTMLImageElement && !item.complete) item.addEventListener('load', place, { once: true });
+    else requestAnimationFrame(place);
+  }
+
+  function closeLightbox() {
+    if (!lightboxOpen) return;
+    lightboxOpen = false;
+    lightbox.classList.remove('open');
+    stage.textContent = '';
+    lightboxItem = null;
+  }
+
+  // Wheel and pinch (which WebKit reports as a wheel with Control) zoom around the pointer.
+  lightbox.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!lightboxItem) return;
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+    zoomAt(Math.exp(-delta * (event.ctrlKey ? 0.01 : 0.002)), event.clientX, event.clientY);
+  }, { passive: false });
+
+  let drag = null;
+  lightbox.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || event.target === closeButton) return;
+    event.preventDefault();
+    drag = { x: event.clientX, y: event.clientY, startX: view.x, startY: view.y, moved: false };
+  });
+  window.addEventListener('mousemove', (event) => {
+    if (!drag) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    view.x = drag.startX + dx;
+    view.y = drag.startY + dy;
+    applyView();
+    lightbox.classList.toggle('dragging', drag.moved);
+  });
+  window.addEventListener('mouseup', (event) => {
+    if (!drag) return;
+    const wasClick = !drag.moved;
+    drag = null;
+    lightbox.classList.remove('dragging');
+    // A click on the backdrop (not the picture or table) closes.
+    if (wasClick && lightboxItem && !lightboxItem.contains(event.target) && event.detail === 1) closeLightbox();
+  });
+
+  lightbox.addEventListener('dblclick', (event) => {
+    if (!lightboxItem || !fitView) return;
+    const atFit = Math.abs(view.scale - fitView.scale) < 0.01;
+    if (atFit) zoomAt((fitView.scale < 1 ? 1 : 2) / view.scale, event.clientX, event.clientY);
+    else { view = { ...fitView }; applyView(); }
+  });
+
+  closeButton.addEventListener('click', closeLightbox);
+
+  window.addEventListener('keydown', (event) => {
+    if (!lightboxOpen) return;
+    const center = [window.innerWidth / 2, window.innerHeight / 2];
+    switch (event.key) {
+      case 'Escape': closeLightbox(); break;
+      case '+': case '=': zoomAt(1.25, ...center); break;
+      case '-': zoomAt(0.8, ...center); break;
+      case '0': if (fitView) { view = { ...fitView }; applyView(); } break;
+      case 'ArrowLeft': view.x += 60; applyView(); break;
+      case 'ArrowRight': view.x -= 60; applyView(); break;
+      case 'ArrowUp': view.y += 60; applyView(); break;
+      case 'ArrowDown': view.y -= 60; applyView(); break;
+      default: return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  window.addEventListener('resize', () => {
+    if (!lightboxOpen || !fitView) return;
+    const atFit = Math.abs(view.scale - fitView.scale) < 0.01;
+    fitView = computeFit();
+    if (atFit) { view = { ...fitView }; applyView(); }
+  });
+
+  // The table button follows the pointer from table to table.
+  function hideTableButton() {
+    hoveredTable = null;
+    tableButton.classList.remove('visible');
+  }
+
+  function showTableButton(table) {
+    hoveredTable = table;
+    const rect = Array.from(table.getClientRects()).find(r => r.width > 0) || table.getBoundingClientRect();
+    // A table wider than its page runs on under the next one (or off screen); keep the button on its page.
+    const right = paginated ? Math.min(rect.right, rect.left + columnWidth()) : Math.min(rect.right, content.getBoundingClientRect().right);
+    tableButton.style.left = `${Math.max(4, Math.min(window.innerWidth - 32, right - 30))}px`;
+    tableButton.style.top = `${Math.max(4, rect.top + 4)}px`;
+    tableButton.classList.add('visible');
+  }
+
+  content.addEventListener('mouseover', (event) => {
+    if (lightboxOpen) return;
+    const table = event.target instanceof Element ? event.target.closest('table') : null;
+    if (table && content.contains(table)) { if (table !== hoveredTable) showTableButton(table); }
+  });
+  content.addEventListener('mouseleave', (event) => {
+    if (event.relatedTarget !== tableButton) hideTableButton();
+  });
+  content.addEventListener('mouseout', (event) => {
+    if (!hoveredTable) return;
+    const to = event.relatedTarget;
+    if (to === tableButton || (to instanceof Node && hoveredTable.contains(to))) return;
+    hideTableButton();
+  });
+  tableButton.addEventListener('mouseleave', (event) => {
+    if (!(event.relatedTarget instanceof Node && hoveredTable && hoveredTable.contains(event.relatedTarget))) hideTableButton();
+  });
+  tableButton.addEventListener('click', () => { if (hoveredTable) openLightbox(hoveredTable); });
+  window.addEventListener('scroll', () => { if (hoveredTable) hideTableButton(); }, { passive: true });
 
   // --- Search ------------------------------------------------------------------
 
@@ -769,12 +1086,27 @@
         h.text = text.slice(h.start, h.end);
         repaired.push(h);
       }
-      wrapHighlight(section, h.start, h.end, h.id);
+      wrapHighlight(section, h.start, h.end, h);
     }
     if (repaired.length > 0) post({ type: 'highlightsRepaired', highlights: repaired });
   }
 
-  function wrapHighlight(container, startOffset, endOffset, id) {
+  const HIGHLIGHT_COLORS = ['yellow', 'green', 'blue', 'pink', 'underline'];
+  const colorOf = (h) => HIGHLIGHT_COLORS.includes(h.color) ? h.color : 'yellow';
+  const hasNote = (h) => !!(h.note && h.note.trim());
+  const marksFor = (id, root = content) => root.querySelectorAll(`mark.reader-highlight[data-highlight-id="${CSS.escape(id)}"]`);
+
+  /** Gives a highlight's pieces its color, and its last piece the note marker. */
+  function styleHighlight(h, root = content) {
+    const marks = marksFor(h.id, root);
+    marks.forEach((mark, index) => {
+      for (const color of HIGHLIGHT_COLORS) mark.classList.toggle('color-' + color, color === colorOf(h));
+      mark.classList.toggle('has-note', hasNote(h) && index === marks.length - 1);
+    });
+  }
+
+  function wrapHighlight(container, startOffset, endOffset, h) {
+    const id = h.id;
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
     let offset = 0;
     const pieces = [];
@@ -800,10 +1132,12 @@
         range.surroundContents(mark);
       } catch (_) { /* text node boundaries changed under us */ }
     }
+    // The chapter may not be in the page yet (while a book loads), so look inside it.
+    styleHighlight(h, container);
   }
 
   function unwrapHighlight(id) {
-    for (const mark of content.querySelectorAll(`mark.reader-highlight[data-highlight-id="${CSS.escape(id)}"]`)) {
+    for (const mark of marksFor(id)) {
       const parent = mark.parentNode;
       while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
       parent.removeChild(mark);
@@ -833,7 +1167,7 @@
   }
 
   /** Highlights the current selection, merging anything it overlaps or touches. */
-  function highlightSelection() {
+  function highlightSelection(color) {
     const selected = selectedChapterRange();
     if (!selected) return;
     const { section, offsets } = selected;
@@ -862,11 +1196,15 @@
       prefix: text.slice(Math.max(0, start - HIGHLIGHT_CONTEXT_LENGTH), start),
       suffix: text.slice(end, end + HIGHLIGHT_CONTEXT_LENGTH),
       createdAt,
+      color: HIGHLIGHT_COLORS.includes(color) ? color : (overlapping[0] ? colorOf(overlapping[0]) : 'yellow'),
     };
+    const notes = overlapping.filter(hasNote).map(h => h.note.trim());
+    if (notes.length > 0) highlight.note = notes.join('\n\n');
     highlights.push(highlight);
-    wrapHighlight(section, start, end, highlight.id);
+    wrapHighlight(section, start, end, highlight);
     window.getSelection().removeAllRanges();
-    post({ type: 'highlightCreated', highlight, removedIds });
+    const first = marksFor(highlight.id)[0];
+    post({ type: 'highlightCreated', highlight, removedIds, top: first ? positionOf(first) : null });
   }
 
   function removeHighlight(id) {
@@ -874,12 +1212,28 @@
     unwrapHighlight(id);
   }
 
+  /** Updates a highlight's color or note (the note only toggles its marker). */
+  function updateHighlight(id, changes) {
+    const h = highlights.find(item => item.id === id);
+    if (!h) return;
+    Object.assign(h, changes);
+    styleHighlight(h);
+  }
+
+  /** Where a highlight's first piece is, in viewport coordinates, for the note popover. */
+  function highlightRect(id) {
+    const mark = marksFor(id)[0];
+    if (!mark) return null;
+    const rect = Array.from(mark.getClientRects()).find(r => r.width > 0) || mark.getBoundingClientRect();
+    return rectOf(rect);
+  }
+
   function jumpToHighlight(id, chapterId) {
     scrollToHref('', chapterId);
-    const mark = content.querySelector(`mark.reader-highlight[data-highlight-id="${CSS.escape(id)}"]`);
+    const mark = marksFor(id)[0];
     if (!mark) return;
     reveal(mark, 'center');
-    const marks = content.querySelectorAll(`mark.reader-highlight[data-highlight-id="${CSS.escape(id)}"]`);
+    const marks = marksFor(id);
     marks.forEach(m => m.classList.add('flash'));
     setTimeout(() => marks.forEach(m => m.classList.remove('flash')), 500);
   }
@@ -892,10 +1246,14 @@
   document.addEventListener('contextmenu', (event) => {
     const mark = event.target.closest ? event.target.closest('mark.reader-highlight') : null;
     const selection = window.getSelection();
+    const selected = selectedChapterRange();
+    const section = mark ? mark.closest('section.gull-chapter') : selected && selected.section;
     post({
       type: 'contextMenu',
       highlightId: mark ? mark.dataset.highlightId : null,
       text: selection.isCollapsed ? '' : selection.toString(),
+      chapterId: section ? chapterIdOf(section) : null,
+      offset: mark ? positionOf(mark) : selected ? positionOfRange(selected.range) : null,
     });
   });
 
@@ -963,11 +1321,17 @@
     jumpToSearchResult,
     highlightSelection,
     removeHighlight,
+    updateHighlight,
+    highlightRect,
     jumpToHighlight,
+    currentPosition,
+    goToPosition,
+    snippetAtTop,
     hasSelection,
     selectionForLookUp,
     lookUpAt,
     clearSelection: () => window.getSelection().removeAllRanges(),
+    closeLightbox,
   };
 
   post({ type: 'ready' });

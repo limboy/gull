@@ -2,6 +2,8 @@ import AppKit
 import Foundation
 import Observation
 import PDFKit
+import SwiftUI
+import UniformTypeIdentifiers
 
 /// One table-of-contents row, flattened for the inspector list.
 struct FlatTocItem: Identifiable, Hashable {
@@ -31,14 +33,22 @@ struct FootnoteState: Equatable, Identifiable {
     var rect: CGRect
 }
 
+/// The note popover, anchored on the highlight it belongs to.
+struct NoteEditorState: Equatable, Identifiable {
+    let id = UUID()
+    var highlightId: String
+    var rect: CGRect
+}
+
 enum InspectorMode: String, CaseIterable, Identifiable {
-    case toc, highlights, search
+    case toc, highlights, bookmarks, search
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .toc: "Contents"
         case .highlights: "Highlights"
+        case .bookmarks: "Bookmarks"
         case .search: "Search"
         }
     }
@@ -47,6 +57,7 @@ enum InspectorMode: String, CaseIterable, Identifiable {
         switch self {
         case .toc: "list.bullet"
         case .highlights: "highlighter"
+        case .bookmarks: "bookmark"
         case .search: "magnifyingglass"
         }
     }
@@ -76,6 +87,16 @@ final class ReaderModel {
     private(set) var highlightKey = ""
     private(set) var searchResults: [SearchIndex.Result] = []
     private(set) var isIndexing = false
+    private(set) var author = ""
+    /// Where each highlight starts, in scroll-map units, to file it under a TOC entry.
+    private(set) var highlightOffsets: [String: Double] = [:]
+    private(set) var history = NavigationHistory()
+    /// Whether the Back / Forward capsule is showing (it fades a while after a jump).
+    private(set) var showsNavigationHint = false
+    /// The reader's place: at the top of the view, and at its bottom (for bookmarks on screen).
+    private(set) var currentPosition: ReadingPosition?
+    private(set) var endPosition: ReadingPosition?
+    var noteEditor: NoteEditorState?
 
     /// The toolbar popover showing contents, highlights, or search, if any.
     var openPanel: InspectorMode?
@@ -91,12 +112,22 @@ final class ReaderModel {
         HighlightStore.shared.highlights(for: highlightKey).sorted { $0.createdAt > $1.createdAt }
     }
 
+    var bookmarks: [Bookmark] {
+        BookmarkStore.shared.bookmarks(for: highlightKey).sorted { orderKey($0.position) < orderKey($1.position) }
+    }
+
     var currentTocTitle: String? { activeTocIndex.flatMap { toc[safe: $0]?.title } }
 
     @ObservationIgnored private(set) lazy var web = WebReaderController(model: self)
     @ObservationIgnored private(set) lazy var pdf = PDFReaderController(model: self)
     @ObservationIgnored private var token: String?
     @ObservationIgnored private var chapterHrefs: [String: String] = [:]
+    @ObservationIgnored private var chapterOrder: [String: Int] = [:]
+    @ObservationIgnored private var chapterTitles: [String: String] = [:]
+    @ObservationIgnored private var hintTask: Task<Void, Never>?
+    /// Whether the last jump was to a search result, so stepping through results
+    /// keeps the place reading was left at as the one to go back to.
+    @ObservationIgnored private var lastJumpWasSearch = false
     @ObservationIgnored private var searchIndex: SearchIndex?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
@@ -134,6 +165,16 @@ final class ReaderModel {
         token = nil
         rendered = false
         chapterHrefs = [:]
+        chapterOrder = [:]
+        chapterTitles = [:]
+        author = ""
+        highlightOffsets = [:]
+        history.reset()
+        lastJumpWasSearch = false
+        hideNavigationHint()
+        currentPosition = nil
+        endPosition = nil
+        noteEditor = nil
         toc = []
         tocTargets = []
         activeTocIndex = nil
@@ -164,6 +205,7 @@ final class ReaderModel {
                     },
                     "css": book.css,
                     "language": book.language,
+                    "author": book.author,
                     "tocHrefs": Self.flatten(book.toc).map(\.href),
                 ])
                 return (book, payload)
@@ -178,11 +220,14 @@ final class ReaderModel {
             BookRegistry.shared.register(token: token, content: payload, resources: book.resources)
             self.token = token
             chapterHrefs = Dictionary(book.chapters.map { ($0.id, $0.href) }, uniquingKeysWith: { a, _ in a })
+            chapterOrder = Dictionary(book.chapters.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
             toc = Self.flatten(book.toc)
+            chapterTitles = Self.chapterTitles(chapters: book.chapters.map { ($0.id, $0.href) }, toc: toc)
+            author = book.author
             didLoad(title: book.title, identifier: book.identifier, path: url.path)
             phase = .reflowable
             web.load(token: token, position: PositionStore.shared.position(for: url.path), highlights: highlights,
-                     searchTerms: SearchIndex.terms(for: searchQuery))
+                     searchTerms: SearchIndex.terms(for: searchQuery), style: readingStyle(theme: ReaderSettings.shared.currentTheme))
             buildSearchIndex {
                 SearchIndex(chapters: book.chapters.map { ($0.id, $0.href, $0.text, nil) }, toc: book.toc)
             }
@@ -206,6 +251,8 @@ final class ReaderModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let outline = PDFReaderController.outline(of: document)
         toc = Self.flatten(outline)
+        author = (document.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let identifier = "pdf:" + url.lastPathComponent
         didLoad(title: Self.looksIntentional(metadataTitle) ? metadataTitle! : title, identifier: identifier, path: url.path)
         phase = .pdf
@@ -252,6 +299,23 @@ final class ReaderModel {
         }
     }
 
+    /// The TOC title each chapter file falls under: the first entry pointing into
+    /// it, else the one before it in reading order (a chapter split across files).
+    nonisolated static func chapterTitles(chapters: [(id: String, href: String)], toc: [FlatTocItem]) -> [String: String] {
+        var firstTitle: [String: String] = [:]
+        for item in toc {
+            let path = BookPath.splitFragment(item.href).path
+            if firstTitle[path] == nil { firstTitle[path] = item.title }
+        }
+        var result: [String: String] = [:]
+        var current = ""
+        for chapter in chapters {
+            if let title = firstTitle[chapter.href] { current = title }
+            result[chapter.id] = current
+        }
+        return result
+    }
+
     nonisolated static func flatten(_ items: [TocItem]) -> [FlatTocItem] {
         var output: [FlatTocItem] = []
         func walk(_ items: [TocItem], level: Int) {
@@ -267,6 +331,7 @@ final class ReaderModel {
     // MARK: Navigation
 
     func goToToc(_ item: FlatTocItem) {
+        recordJump()
         switch phase {
         case .reflowable: web.scrollToHref(item.href)
         case .pdf: pdf.go(toHref: item.href)
@@ -274,6 +339,9 @@ final class ReaderModel {
         }
         activeTocIndex = item.id
     }
+
+    /// A click or drag on the chapter scrollbar starts: the place it leaves can be gone back to.
+    func scrollbarJumpBegan() { recordJump() }
 
     func scrollTo(offset: Double) {
         switch phase {
@@ -289,7 +357,131 @@ final class ReaderModel {
         rendered = true
     }
 
-    func readerLayout(height: Double, viewport: Double, targets: [(index: Int, top: Double)], chapters: [(id: String, top: Double)]) {
+    // MARK: History
+
+    /// Records the current place before a jump (TOC, search, highlight, link, bookmark).
+    private func recordJump(search: Bool = false, from position: ReadingPosition? = nil) {
+        defer { lastJumpWasSearch = search }
+        if search && lastJumpWasSearch { return }
+        guard let position = position ?? currentPosition else { return }
+        history.recordJump(from: position)
+        flashNavigationHint()
+    }
+
+    /// A link inside the book was followed.
+    func readerJumped(from position: ReadingPosition) {
+        recordJump(from: position)
+    }
+
+    var canGoBack: Bool { hasBook && history.canGoBack }
+    var canGoForward: Bool { hasBook && history.canGoForward }
+
+    func goBack() {
+        guard let current = currentPosition, let target = history.goBack(from: current) else { return }
+        lastJumpWasSearch = false
+        go(to: target)
+        flashNavigationHint()
+    }
+
+    func goForward() {
+        guard let current = currentPosition, let target = history.goForward(from: current) else { return }
+        lastJumpWasSearch = false
+        go(to: target)
+        flashNavigationHint()
+    }
+
+    private func go(to position: ReadingPosition) {
+        switch phase {
+        case .reflowable: web.go(to: position)
+        case .pdf: pdf.go(to: position)
+        default: break
+        }
+    }
+
+    /// Shows the Back / Forward capsule, then fades it after a while unless the pointer is on it.
+    func flashNavigationHint() {
+        guard history.canGoBack || history.canGoForward else { hideNavigationHint(); return }
+        showsNavigationHint = true
+        scheduleHintHide()
+    }
+
+    func navigationHintHovered(_ hovering: Bool) {
+        if hovering { hintTask?.cancel() } else if showsNavigationHint { scheduleHintHide() }
+    }
+
+    func hideNavigationHint() {
+        hintTask?.cancel()
+        if showsNavigationHint { showsNavigationHint = false }
+    }
+
+    private func scheduleHintHide() {
+        hintTask?.cancel()
+        hintTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            self?.showsNavigationHint = false
+        }
+    }
+
+    // MARK: Bookmarks
+
+    /// Reading order for a position: chapter, then how far into it.
+    private func orderKey(_ position: ReadingPosition) -> Double {
+        if let chapterId = position.chapterId, let index = chapterOrder[chapterId] {
+            return Double(index) + min(0.999_999, max(0, position.ratio ?? 0))
+        }
+        if position.chapterId == PDFReaderController.pdfUnitMarker, let unit = position.ratio { return unit }
+        return position.progress * Double(max(chapterOrder.count, 1))
+    }
+
+    /// Bookmarks that fall on the page or screen showing.
+    var visibleBookmarks: [Bookmark] {
+        guard let top = currentPosition, let bottom = endPosition else { return [] }
+        let low = orderKey(top)
+        let high = max(orderKey(bottom), low)
+        return bookmarks.filter {
+            let key = orderKey($0.position)
+            return key >= low - 0.000_001 && key <= high
+        }
+    }
+
+    /// ⌘B: removes the bookmarks on screen, or adds one where the view starts.
+    func toggleBookmark() {
+        guard hasBook, !highlightKey.isEmpty else { return }
+        let visible = visibleBookmarks
+        if !visible.isEmpty {
+            BookmarkStore.shared.remove(Set(visible.map(\.id)), key: highlightKey)
+            return
+        }
+        guard let position = currentPosition else { return }
+        let key = highlightKey
+        let chapter = currentTocTitle ?? ""
+        let save = { (snippet: String) in
+            BookmarkStore.shared.add(Bookmark(id: UUID().uuidString, position: position, chapterTitle: chapter,
+                                              snippet: snippet, createdAt: Date.now.timeIntervalSince1970 * 1000),
+                                     key: key)
+        }
+        switch phase {
+        case .reflowable: web.snippetAtTop { save($0) }
+        case .pdf: save(pdf.snippet(at: position))
+        default: break
+        }
+    }
+
+    func openBookmark(_ bookmark: Bookmark) {
+        recordJump()
+        go(to: bookmark.position)
+    }
+
+    func removeBookmark(_ bookmark: Bookmark) {
+        BookmarkStore.shared.remove([bookmark.id], key: highlightKey)
+    }
+
+    // MARK: Web reader layout
+
+    func readerLayout(height: Double, viewport: Double, targets: [(index: Int, top: Double)], chapters: [(id: String, top: Double)],
+                      highlightOffsets: [String: Double]) {
+        if highlightOffsets != self.highlightOffsets { self.highlightOffsets = highlightOffsets }
         tocTargets = targets
         var segments: [ScrollMap.Segment]
         if !targets.isEmpty {
@@ -304,19 +496,22 @@ final class ReaderModel {
         updateActiveToc()
     }
 
-    func readerScrolled(top: Double, height: Double, viewport: Double, position: ReadingPosition) {
+    func readerScrolled(top: Double, height: Double, viewport: Double, position: ReadingPosition, end: ReadingPosition) {
         scrollMap.viewportTop = top
         scrollMap.total = height
         scrollMap.viewportHeight = viewport
         updateActiveToc()
-        if rendered, let filePath { PositionStore.shared.setPosition(position, for: filePath) }
+        guard rendered else { return }
+        if position != currentPosition { currentPosition = position }
+        if end != endPosition { endPosition = end }
+        if let filePath { PositionStore.shared.setPosition(position, for: filePath) }
     }
 
     /// The active entry is the last one (in TOC order) whose target has scrolled past the top,
     /// or, in pages, the last one on the spread showing.
     private func updateActiveToc() {
         guard let first = tocTargets.first else { return }
-        let threshold = ReaderSettings.shared.paginated && phase == .reflowable
+        let threshold = layout.paginated && phase == .reflowable
             ? scrollMap.viewportTop + scrollMap.viewportHeight - 1
             : scrollMap.viewportTop + 60
         var active = first.index
@@ -326,9 +521,22 @@ final class ReaderModel {
 
     // MARK: PDF reader events
 
-    func pdfScrolled(map: ScrollMap, activeToc: Int?) {
+    func pdfScrolled(map: ScrollMap, activeToc: Int?, position: ReadingPosition) {
         if map != scrollMap { scrollMap = map }
         if activeToc != activeTocIndex { activeTocIndex = activeToc }
+        if position != currentPosition { currentPosition = position }
+        let end = ReadingPosition(progress: position.progress, chapterId: position.chapterId,
+                                  ratio: map.viewportTop + map.viewportHeight)
+        if end != endPosition { endPosition = end }
+    }
+
+    /// PDF outline entries' places, for filing highlights and bookmarks under them.
+    func pdfTocTargets(_ targets: [(index: Int, top: Double)]) {
+        tocTargets = targets.sorted { $0.top < $1.top }
+    }
+
+    func pdfHighlightOffsets(_ offsets: [String: Double]) {
+        if offsets != highlightOffsets { highlightOffsets = offsets }
     }
 
     // MARK: Search
@@ -363,6 +571,7 @@ final class ReaderModel {
     }
 
     func openSearchResult(_ result: SearchIndex.Result) {
+        recordJump(search: true)
         switch phase {
         case .reflowable: web.jumpToSearchResult(result)
         case .pdf: pdf.jumpToSearchResult(result)
@@ -394,17 +603,166 @@ final class ReaderModel {
 
     // MARK: Highlights
 
-    func highlightSelection() {
+    /// The color new highlights get: the last one picked.
+    var highlightColor: HighlightColor {
+        get {
+            access(keyPath: \.highlightColor)
+            return UserDefaults.standard.string(forKey: "highlightColor").flatMap(HighlightColor.init(rawValue:)) ?? .yellow
+        }
+        set {
+            withMutation(keyPath: \.highlightColor) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: "highlightColor")
+            }
+        }
+    }
+
+    func highlightSelection(color: HighlightColor? = nil) {
+        if let color { highlightColor = color }
         switch phase {
-        case .reflowable: web.highlightSelection()
-        case .pdf: pdf.highlightSelection()
+        case .reflowable: web.highlightSelection(color: highlightColor)
+        case .pdf: pdf.highlightSelection(color: highlightColor)
         default: break
         }
     }
 
-    func addHighlight(_ highlight: Highlight, replacing removed: [String]) {
+    func addHighlight(_ highlight: Highlight, replacing removed: [String], offset: Double? = nil) {
         guard !highlightKey.isEmpty else { return }
         HighlightStore.shared.add(highlight, replacing: removed, key: highlightKey)
+        if let offset { highlightOffsets[highlight.id] = offset }
+    }
+
+    func highlight(_ id: String) -> Highlight? { HighlightStore.shared.highlight(id, key: highlightKey) }
+
+    func setHighlightColor(_ id: String, _ color: HighlightColor) {
+        guard !highlightKey.isEmpty else { return }
+        highlightColor = color
+        HighlightStore.shared.setColor(color, for: id, key: highlightKey)
+        refreshHighlight(id)
+    }
+
+    func setHighlightNote(_ id: String, _ note: String) {
+        guard !highlightKey.isEmpty else { return }
+        HighlightStore.shared.setNote(note, for: id, key: highlightKey)
+        refreshHighlight(id)
+    }
+
+    private func refreshHighlight(_ id: String) {
+        guard let highlight = highlight(id) else { return }
+        switch phase {
+        case .reflowable: web.updateHighlight(highlight)
+        case .pdf: pdf.updateHighlight(highlight)
+        default: break
+        }
+    }
+
+    /// Opens the note popover on a highlight in the page.
+    func editNote(_ id: String) {
+        openPanel = nil
+        footnote = nil
+        switch phase {
+        case .reflowable:
+            web.highlightRect(id) { [weak self] rect in
+                guard let self else { return }
+                noteEditor = NoteEditorState(highlightId: id, rect: rect ?? CGRect(x: 40, y: 40, width: 1, height: 1))
+            }
+        case .pdf:
+            noteEditor = NoteEditorState(highlightId: id, rect: pdf.highlightRect(id) ?? CGRect(x: 40, y: 40, width: 1, height: 1))
+        default: break
+        }
+    }
+
+    // MARK: Sections and citations
+
+    /// The TOC entry at a scroll-map offset: the last whose target starts at or before it.
+    func tocTitle(atOffset offset: Double) -> String? {
+        var title: String?
+        for target in tocTargets.sorted(by: { $0.top < $1.top }) where target.top <= offset + 1 {
+            title = toc[safe: target.index]?.title
+        }
+        return title ?? tocTargets.min(by: { $0.top < $1.top }).flatMap { toc[safe: $0.index]?.title }
+    }
+
+    /// The section a highlight belongs to, by where it sits, else by its chapter file.
+    func sectionTitle(for highlight: Highlight) -> String {
+        if let offset = highlightOffsets[highlight.id], !tocTargets.isEmpty, let title = tocTitle(atOffset: offset) {
+            return title
+        }
+        return sectionTitle(chapterId: highlight.chapterId, offset: nil)
+    }
+
+    func sectionTitle(chapterId: String?, offset: Double?) -> String {
+        if let offset, !tocTargets.isEmpty, let title = tocTitle(atOffset: offset) { return title }
+        guard let chapterId else { return "" }
+        if let title = chapterTitles[chapterId] { return title }
+        if chapterId.hasPrefix("page-"), let page = Int(chapterId.dropFirst(5)) {
+            return tocTitle(atOffset: Double(page)) ?? "Page \(page + 1)"
+        }
+        return ""
+    }
+
+    /// Highlights by TOC section, in reading order.
+    var highlightGroups: [HighlightExport.Group] {
+        let sorted = HighlightStore.shared.highlights(for: highlightKey).sorted { a, b in
+            let keyA = readingOrder(a), keyB = readingOrder(b)
+            return keyA != keyB ? keyA < keyB : a.start < b.start
+        }
+        var groups: [HighlightExport.Group] = []
+        for highlight in sorted {
+            let title = sectionTitle(for: highlight)
+            if groups.last?.title == title { groups[groups.count - 1].highlights.append(highlight) } else {
+                groups.append(.init(title: title, highlights: [highlight]))
+            }
+        }
+        return groups
+    }
+
+    private func readingOrder(_ highlight: Highlight) -> Double {
+        if let offset = highlightOffsets[highlight.id] { return offset }
+        if highlight.chapterId.hasPrefix("page-"), let page = Int(highlight.chapterId.dropFirst(5)) { return Double(page) }
+        // Off screen and not yet measured: after everything measured, in chapter order.
+        return 1e12 + Double(chapterOrder[highlight.chapterId] ?? 0) * 1e6 + Double(highlight.start)
+    }
+
+    func copyWithCitation(text: String, chapterId: String?, offset: Double?) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let citation = HighlightExport.citation(text: trimmed, title: title, author: author,
+                                                chapter: sectionTitle(chapterId: chapterId, offset: offset))
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(citation, forType: .string)
+    }
+
+    func copyWithCitation(_ highlight: Highlight) {
+        let citation = HighlightExport.citation(text: highlight.text, title: title, author: author,
+                                                chapter: sectionTitle(for: highlight))
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(citation, forType: .string)
+    }
+
+    var highlightsMarkdown: String {
+        HighlightExport.markdown(title: title, author: author, groups: highlightGroups)
+    }
+
+    func exportHighlights(window: NSWindow?) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.init(filenameExtension: "md") ?? .plainText]
+        panel.nameFieldStringValue = HighlightExport.fileName(title: title)
+        panel.canCreateDirectories = true
+        let markdown = highlightsMarkdown
+        let handler = { (response: NSApplication.ModalResponse) in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try Data(markdown.utf8).write(to: url, options: .atomic)
+            } catch {
+                NSAlert(error: error).runModal()
+            }
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: handler) } else { panel.begin(completionHandler: handler) }
+    }
+
+    func copyHighlightsMarkdown() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(highlightsMarkdown, forType: .string)
     }
 
     func repairHighlights(_ repaired: [Highlight]) {
@@ -414,6 +772,7 @@ final class ReaderModel {
 
     func removeHighlight(_ id: String) {
         guard !highlightKey.isEmpty else { return }
+        if noteEditor?.highlightId == id { noteEditor = nil }
         HighlightStore.shared.remove(id, key: highlightKey)
         switch phase {
         case .reflowable: web.removeHighlight(id)
@@ -423,6 +782,7 @@ final class ReaderModel {
     }
 
     func openHighlight(_ highlight: Highlight) {
+        recordJump()
         switch phase {
         case .reflowable: web.jumpToHighlight(highlight)
         case .pdf: pdf.jumpToHighlight(highlight)
@@ -432,8 +792,51 @@ final class ReaderModel {
 
     // MARK: Style
 
+    /// The typography for this book: the global settings with its own overrides on top.
+    var layout: BookLayout {
+        ReaderSettings.shared.layout.applying(BookSettingsStore.shared.overrides(for: highlightKey))
+    }
+
+    func readingStyle(theme: ReaderTheme) -> ReadingStyle {
+        ReaderSettings.style(layout: layout, theme: theme)
+    }
+
+    /// Whether typography edits apply to this book only.
+    var usesBookSettings: Bool {
+        get { BookSettingsStore.shared.isEnabled(for: highlightKey) }
+        set { BookSettingsStore.shared.setEnabled(newValue, for: highlightKey) }
+    }
+
+    /// A binding for one typography setting that reads this book's value and
+    /// writes to the book's overrides in "This Book Only" mode, else to the global setting.
+    func layoutBinding<Value: Equatable>(_ global: ReferenceWritableKeyPath<ReaderSettings, Value>,
+                                         _ local: WritableKeyPath<LayoutOverrides, Value?>,
+                                         _ effective: KeyPath<BookLayout, Value>) -> Binding<Value> {
+        Binding(
+            get: { [weak self] in self?.layout[keyPath: effective] ?? ReaderSettings.shared[keyPath: global] },
+            set: { [weak self] value in self?.setLayout(value, global, local) })
+    }
+
+    func setLayout<Value: Equatable>(_ value: Value, _ global: ReferenceWritableKeyPath<ReaderSettings, Value>,
+                                     _ local: WritableKeyPath<LayoutOverrides, Value?>) {
+        if usesBookSettings {
+            // A value equal to the global one is no difference, so the book keeps following it.
+            let matchesGlobal = ReaderSettings.shared[keyPath: global] == value
+            BookSettingsStore.shared.update(highlightKey) { $0[keyPath: local] = matchesGlobal ? nil : value }
+        } else {
+            ReaderSettings.shared[keyPath: global] = value
+        }
+    }
+
+    func stepFontSize(_ direction: Int) {
+        setLayout(ReaderSettings.steppedFontSize(layout.fontSize, direction), \.fontSize, \.fontSize)
+    }
+
+    func toggleFullWidth() { setLayout(!layout.fullWidth, \.fullWidth, \.fullWidth) }
+    func togglePaginated() { setLayout(!layout.paginated, \.paginated, \.paginated) }
+
     func applySettings(_ settings: ReaderSettings, theme: ReaderTheme) {
-        web.apply(style: settings.style(theme: theme), hideScrollbar: settings.chapterScrollbar)
+        web.apply(style: readingStyle(theme: theme), hideScrollbar: settings.chapterScrollbar)
         pdf.apply(zoom: settings.pdfZoom)
         pdf.apply(background: theme.background)
         pdf.setScrollerHidden(settings.chapterScrollbar)
