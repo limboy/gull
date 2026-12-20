@@ -35,6 +35,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for event in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                      NSWorkspace.sessionDidResignActiveNotification] {
+            workspace.addObserver(self, selector: #selector(suspendReading(_:)), name: event, object: nil)
+        }
+        for event in [NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(self, selector: #selector(resumeReading(_:)), name: event, object: nil)
+        }
         if !openedBookAtLaunch { showLibrary() }
         AppUpdater.shared.start()
         Task { await LibraryStore.shared.refreshAll() }
@@ -44,6 +52,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { LibraryStore.shared.refreshOnActivation() }
         }
     }
+
+    @objc private func suspendReading(_ notification: Notification) { ReadingTracker.shared.suspend() }
+
+    @objc private func resumeReading(_ notification: Notification) {
+        (NSApp.keyWindow?.windowController as? ReaderWindowController)?.updateReading()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { resumeReading(notification) }
+    func applicationWillResignActive(_ notification: Notification) { ReadingTracker.shared.stop() }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
@@ -55,6 +72,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ReadingTracker.shared.stop()
+        ReadingActivityWindowController.shared.saveFrameIfOpen()
         LibraryStore.shared.flush()
         HighlightStore.shared.flush()
         PositionStore.shared.flush()
@@ -148,6 +167,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
         super.init(window: window)
         window.delegate = self
+        model.onReadingChange = { [weak self] in self?.updateReading() }
 
         switch kind {
         case .library:
@@ -167,6 +187,18 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func updateReading() {
+        guard window?.isKeyWindow == true, NSApp.isActive else { return }
+        guard model.readyForReading, !model.highlightKey.isEmpty else {
+            ReadingTracker.shared.stop()
+            return
+        }
+        ReadingTracker.shared.start(key: model.highlightKey, title: model.title)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { updateReading() }
+    func windowDidResignKey(_ notification: Notification) { ReadingTracker.shared.stop() }
 
     func windowWillClose(_ notification: Notification) {
         if case .book = kind {

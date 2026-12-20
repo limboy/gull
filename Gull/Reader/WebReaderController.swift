@@ -69,6 +69,7 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
               hideScrollbar: Bool) {
         let positionValue: [String: Any] = position.map(Self.dictionary) ?? [:]
         let config: [String: Any] = [
+            "token": token,
             "contentURL": ResourceURL.content(token: token),
             "position": positionValue,
             "highlights": highlights.map(Self.dictionary),
@@ -232,7 +233,7 @@ final class WebReaderController: NSObject, WKNavigationDelegate, WKScriptMessage
                 call("Gull.load(config)", ["config": pendingLoad])
             }
         case "rendered":
-            model.readerRendered()
+            if let token = body["token"] as? String { model.readerRendered(token: token) }
         case "layout":
             let targets = (body["targets"] as? [[String: Any]] ?? []).compactMap { item -> (Int, Double)? in
                 guard let index = (item["index"] as? NSNumber)?.intValue,

@@ -95,6 +95,9 @@ enum MainMenu {
         menu.addItem(item("Search", #selector(ReaderWindowController.findInBook(_:)), "3", [.command, .option]))
         menu.addItem(item("Bookmarks", #selector(ReaderWindowController.showBookmarks(_:)), "4", [.command, .option]))
         menu.addItem(.separator())
+        menu.addItem(item("Reading activity", #selector(ReadingActivityWindowController.show(_:)), "5",
+                          [.command, .option], target: ReadingActivityWindowController.shared))
+        menu.addItem(.separator())
         menu.addItem(item("Bigger text", #selector(ReaderWindowController.biggerText(_:)), "+"))
         menu.addItem(item("Smaller text", #selector(ReaderWindowController.smallerText(_:)), "-"))
         menu.addItem(item("Paginated", #selector(ReaderWindowController.togglePaginated(_:)), "p", [.command, .control]))

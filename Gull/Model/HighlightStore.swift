@@ -64,7 +64,7 @@ final class HighlightStore {
         byBook = Storage.load([String: [Highlight]].self, from: "highlights.json") ?? [:]
     }
 
-    static func key(filePath: String, identifier: String?) -> String {
+    nonisolated static func key(filePath: String, identifier: String?) -> String {
         let trimmed = identifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? filePath : "publication:\(trimmed)"
     }

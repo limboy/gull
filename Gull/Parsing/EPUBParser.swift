@@ -39,7 +39,7 @@ nonisolated enum EPUBParser {
         let properties: [String]
     }
 
-    static func readPackage(_ zip: ZipArchive) throws -> PackageDocument {
+    private static func packageXML(_ zip: ZipArchive) throws -> (document: XMLDocument, directory: String) {
         guard let containerData = zip.read("META-INF/container.xml"),
               let container = ContentSanitizer.parseDocument(containerData),
               let rootfile = ContentSanitizer.firstElement(in: container, named: "rootfile"),
@@ -51,6 +51,11 @@ nonisolated enum EPUBParser {
             throw BookError.malformed("EPUB package document is missing or unreadable")
         }
 
+        return (opf, BookPath.directory(of: opfPath))
+    }
+
+    static func readPackage(_ zip: ZipArchive) throws -> PackageDocument {
+        let (opf, directory) = try packageXML(zip)
         var manifest: [String: ManifestItem] = [:]
         var order: [String] = []
         if let manifestElement = ContentSanitizer.firstElement(in: opf, named: "manifest") {
@@ -65,7 +70,22 @@ nonisolated enum EPUBParser {
                 order.append(id)
             }
         }
-        return PackageDocument(opf: opf, opfDir: BookPath.directory(of: opfPath), manifest: manifest, manifestOrder: order)
+        return PackageDocument(opf: opf, opfDir: directory, manifest: manifest, manifestOrder: order)
+    }
+
+    private static func value(_ name: String, in metadata: XMLElement?) -> String {
+        guard let metadata else { return "" }
+        return ContentSanitizer.firstElement(in: metadata, named: name)?.stringValue?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    /// Only the container and package XML are needed to identify a book.
+    static func publication(url: URL) throws -> (identifier: String, title: String) {
+        let zip = try ZipArchive(url: url)
+        try zip.assertReasonable()
+        let opf = try packageXML(zip).document
+        let metadata = ContentSanitizer.firstElement(in: opf, named: "metadata")
+        return (value("identifier", in: metadata), value("title", in: metadata))
     }
 
     // MARK: Full parse
@@ -85,12 +105,7 @@ nonisolated enum EPUBParser {
         if spine.count > BookLimits.maxSpineItems { throw BookError.malformed("EPUB spine contains too many items") }
 
         let metadata = ContentSanitizer.firstElement(in: opf, named: "metadata")
-        func meta(_ name: String) -> String {
-            guard let metadata else { return "" }
-            return ContentSanitizer.firstElement(in: metadata, named: name)?.stringValue?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        }
-        let title = meta("title").isEmpty ? url.deletingPathExtension().lastPathComponent : meta("title")
+        let title = value("title", in: metadata)
         var creatorNames: [String] = []
         if let metadata {
             for element in ContentSanitizer.childElements(of: metadata, named: "creator") {
@@ -179,7 +194,8 @@ nonisolated enum EPUBParser {
 
         if chapters.isEmpty { throw BookError.malformed("This book has no readable chapters.") }
         return ReflowableBook(
-            title: title, language: meta("language"), identifier: meta("identifier"),
+            title: title.isEmpty ? url.deletingPathExtension().lastPathComponent : title,
+            language: value("language", in: metadata), identifier: value("identifier", in: metadata),
             chapters: chapters, css: cssParts.joined(separator: "\n"), toc: toc,
             resources: ZipResources(zip: zip), author: creators)
     }

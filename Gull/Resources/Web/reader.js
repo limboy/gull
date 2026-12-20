@@ -202,7 +202,7 @@
     refreshSearchHighlights();
     reportLayout();
     reportScroll();
-    post({ type: 'rendered' });
+    post({ type: 'rendered', token: config.token });
   }
 
   async function waitForFonts() {

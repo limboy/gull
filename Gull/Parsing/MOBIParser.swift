@@ -80,7 +80,7 @@ nonisolated final class MobiFile {
         var thumbnailOffset: Int?
     }
 
-    let bytes: [UInt8]
+    private let data: Data
     private(set) var records: [(start: Int, end: Int)] = []
     private(set) var start = 0
     private(set) var header = Header()
@@ -89,14 +89,19 @@ nonisolated final class MobiFile {
     private(set) var resourceStart = 0xFFFF_FFFF
     private var huffman: HuffmanDecoder?
 
-    init(bytes: [UInt8]) throws {
-        self.bytes = bytes
-        guard bytes.count >= 78 else { throw BookError.malformed("Not a MOBI file") }
-        let numRecords = bytes.be16(76)
-        guard numRecords > 0, 78 + numRecords * 8 <= bytes.count else { throw BookError.malformed("Not a MOBI file") }
-        let starts = (0..<numRecords).map { bytes.be32(78 + $0 * 8) }
+    init(url: URL, metadataOnly: Bool = false) throws {
+        // Keep the mapping so a metadata lookup only touches the directory
+        // and header records, even in a large illustrated book.
+        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        self.data = data
+        guard data.count >= 78 else { throw BookError.malformed("Not a MOBI file") }
+        let numRecords = Int(data[76]) << 8 | Int(data[77])
+        let directoryEnd = 78 + numRecords * 8
+        guard numRecords > 0, directoryEnd <= data.count else { throw BookError.malformed("Not a MOBI file") }
+        let directory = Array(data.prefix(directoryEnd))
+        let starts = (0..<numRecords).map { directory.be32(78 + $0 * 8) }
         records = starts.enumerated().map { index, start in
-            (start, index + 1 < starts.count ? starts[index + 1] : bytes.count)
+            (start, index + 1 < starts.count ? starts[index + 1] : data.count)
         }
 
         try parseFirstRecord(loadRecord(0))
@@ -115,6 +120,7 @@ nonisolated final class MobiFile {
             }
         }
         if header.encryption != 0 { throw BookError.encrypted }
+        if metadataOnly { return }
         if header.compression == 17480 {
             huffman = try HuffmanDecoder(file: self)
         } else if header.compression != 1, header.compression != 2 {
@@ -125,7 +131,8 @@ nonisolated final class MobiFile {
     func pdbRecord(_ index: Int) -> [UInt8] {
         guard index >= 0, index < records.count else { return [] }
         let (s, e) = records[index]
-        return bytes.slice(s, e)
+        guard s < e, s < data.count else { return [] }
+        return Array(data[s..<min(e, data.count)])
     }
 
     func loadRecord(_ index: Int) -> [UInt8] { pdbRecord(start + index) }
@@ -525,12 +532,8 @@ nonisolated enum MOBIParser {
         pattern: #"<[^>]+\s(id|name|aid)\s*=\s*['"]([^'"]+)['"]"#, options: .caseInsensitive)
 
     static func parse(url: URL, token: String) throws -> ReflowableBook {
-        let data = try Data(contentsOf: url, options: .alwaysMapped)
-        let file = try MobiFile(bytes: [UInt8](data))
-        let fallbackTitle = url.deletingPathExtension().lastPathComponent
-        let title = (file.exth.title?.isEmpty == false ? file.exth.title : nil)
-            ?? (file.header.title.isEmpty ? fallbackTitle : file.header.title)
-        let identifier = file.exth.asin ?? String(file.header.uid)
+        let file = try MobiFile(url: url)
+        let (identifier, title) = publication(file, url: url)
         var book = file.isKF8
             ? try parseKF8(file, title: title, identifier: identifier, token: token)
             : try parseMOBI6(file, title: title, identifier: identifier, token: token)
@@ -539,9 +542,19 @@ nonisolated enum MOBIParser {
         return book
     }
 
+    static func publication(url: URL) throws -> (identifier: String, title: String) {
+        try publication(MobiFile(url: url, metadataOnly: true), url: url)
+    }
+
+    private static func publication(_ file: MobiFile, url: URL) -> (identifier: String, title: String) {
+        let fallbackTitle = url.deletingPathExtension().lastPathComponent
+        let title = (file.exth.title?.isEmpty == false ? file.exth.title : nil)
+            ?? (file.header.title.isEmpty ? fallbackTitle : file.header.title)
+        return (file.exth.asin ?? String(file.header.uid), title)
+    }
+
     static func cover(url: URL) throws -> Data? {
-        let data = try Data(contentsOf: url, options: .alwaysMapped)
-        let file = try MobiFile(bytes: [UInt8](data))
+        let file = try MobiFile(url: url)
         return file.coverImage().map { Data($0) }
     }
 

@@ -70,8 +70,17 @@ private struct ReaderChrome: ViewModifier {
                     .tint(.orange)
                     .help("Gull \(version) is ready to install")
                 }
+                ToolbarSpacer(.fixed, placement: .primaryAction)
             }
-            // One item group so the toolbar draws the three as a single glass capsule.
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    ReadingActivityWindowController.shared.show(nil)
+                } label: {
+                    Label("Reading activity", systemImage: "chart.bar")
+                }
+                .help("Reading activity")
+            }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
                 ForEach(InspectorMode.allCases) { PanelButton(model: model, mode: $0) }
             }

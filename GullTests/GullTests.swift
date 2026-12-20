@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import Testing
+import WebKit
 @testable import Gull
 
 // Ports of the Electron app's book-content, book-order, and highlight tests,
@@ -218,6 +220,115 @@ import Testing
         #expect(try EPUBParser.parse(url: missing, token: "tok").chapters.count == 2)
         let present = try makeEPUB(extra: [encryption("OEBPS/text/c1.xhtml")])
         #expect(throws: BookError.self) { try EPUBParser.parse(url: present, token: "tok") }
+    }
+
+    @MainActor @Test func staleRenderCannotStartReadingTheNextBook() async throws {
+        let first = try makeEPUB()
+        let second = try makeEPUB()
+        defer {
+            try? FileManager.default.removeItem(at: first.deletingLastPathComponent())
+            try? FileManager.default.removeItem(at: second.deletingLastPathComponent())
+        }
+        let model = ReaderModel(standalone: true)
+        defer { model.close() }
+        let webView = model.web.webView
+        webView.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        func waitUntil(_ condition: () async -> Bool) async throws {
+            for _ in 0..<200 {
+                if await condition() { return }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try #require(await condition())
+        }
+        try await waitUntil {
+            (try? await webView.evaluateJavaScript("typeof window.Gull === 'object'") as? Bool) == true
+        }
+        // Hidden WebKit views suspend animation frames. Drive them with a
+        // timer and hold the second load until the late message is delivered.
+        _ = try await webView.evaluateJavaScript("""
+            window.requestAnimationFrame = fn => setTimeout(() => fn(performance.now()), 0);
+            window.cancelAnimationFrame = id => clearTimeout(id);
+            const load = Gull.load;
+            Gull.load = config => {
+                window.firstToken = config.token;
+                Gull.load = next => { window.resumeLoad = () => load(next); };
+                return load(config);
+            };
+            true
+            """)
+        model.open(first.path)
+        try await waitUntil { model.readyForReading }
+        let token = try await webView.evaluateJavaScript("window.firstToken") as? String
+        let firstToken = try #require(token)
+        model.open(second.path)
+        model.readerRendered(token: firstToken)
+        try await waitUntil { model.phase != .loading }
+        try #require(model.phase == .reflowable)
+        #expect(!model.readyForReading)
+        model.readerRendered(token: firstToken)
+        #expect(!model.readyForReading)
+        _ = try await webView.evaluateJavaScript("window.resumeLoad(); true")
+        try await waitUntil { model.readyForReading }
+        #expect(model.filePath == second.path)
+    }
+
+    @Test func legacyMarksUseLibraryMetadataWithoutAddingReadingTime() async throws {
+        let url = try makeEPUB()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let now = Date.now
+        let key = "publication:id-1"
+        let mark = Highlight(id: "h", chapterId: "c1", start: 0, end: 1, text: "x",
+                             createdAt: now.timeIntervalSince1970 * 1000)
+        let highlights = [key: [mark], "publication:missing": [mark]]
+        let history = ReadingHistory()
+        let request = PublicationTitleIndex.Request(history: history, highlights: highlights, bookmarks: [:],
+                                                    paths: [url.path + ".missing.epub", url.path])
+        let index = PublicationTitleIndex()
+        let titles = await index.titles(for: request)
+        #expect(titles == [key: "Test Book"])
+        let report = ReadingReport(ending: now, days: 7, bookKey: key, history: history,
+                                   highlights: highlights, bookmarks: [:], libraryTitles: titles)
+        #expect(report.selectedTitle == "Test Book")
+        #expect(report.books.first?.title == "Test Book")
+        #expect(report.total == ReadingTotals(highlights: 1))
+
+        // Replacing the file invalidates the cached metadata.
+        try Data("invalid".utf8).write(to: url, options: .atomic)
+        #expect(await index.titles(for: request).isEmpty)
+    }
+
+    @Test func kindleBookmarkUsesTheSamePublicationAsTheReader() async throws {
+        // Minimal PalmDB with one MOBI header and an uncompressed text record.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mobi")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let header = 94
+        let title = "Test Kindle Book"
+        var data = Data(count: header + 256)
+        func put32(_ value: Int, at offset: Int) {
+            withUnsafeBytes(of: UInt32(value).bigEndian) { data.replaceSubrange(offset..<offset + 4, with: $0) }
+        }
+        data[77] = 2
+        put32(header, at: 78)
+        put32(data.count + title.utf8.count, at: 86)
+        data[header + 1] = 1
+        data[header + 9] = 1
+        data.replaceSubrange(header + 16..<header + 20, with: "MOBI".utf8)
+        put32(42, at: header + 32)
+        put32(6, at: header + 36)
+        put32(256, at: header + 84)
+        put32(title.utf8.count, at: header + 88)
+        data.append(contentsOf: title.utf8)
+        data.append(contentsOf: "<html><body><p>Example</p></body></html>".utf8)
+        try data.write(to: url)
+        let book = try MOBIParser.parse(url: url, token: "tok")
+        #expect(book.chapters.first?.text.contains("Example") == true)
+        let key = HighlightStore.key(filePath: url.path, identifier: book.identifier)
+        let bookmark = Bookmark(id: "b", position: ReadingPosition(progress: 0), chapterTitle: "", snippet: "", createdAt: 0)
+        let request = PublicationTitleIndex.Request(history: ReadingHistory(), highlights: [:],
+                                                    bookmarks: [key: [bookmark]], paths: [url.path])
+        let titles = await PublicationTitleIndex().titles(for: request)
+        #expect(titles == ["publication:42": title])
+        #expect(titles[key] == book.title)
     }
 
     @Test func parsesEPUB() throws {

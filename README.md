@@ -16,6 +16,12 @@ Gull is signed and notarized, so macOS opens it without warnings. It updates its
 
 Gull doesn't remove or bypass DRM; protected books won't open.
 
+## Reading activity
+
+Click the chart button in the toolbar or choose **View › Reading activity** (⌥⌘5). Explore 7, 30 or 90 days at a time. Switch between reading time, highlights and bookmarks to see daily totals, time of day and day of week. Select a book below the charts to focus on it. The daily average includes days without reading.
+
+Gull estimates reading time from the active reader window. Timing pauses when the window loses focus, the display sleeps or there has been no interaction for five minutes. After sleep, a user switch or an idle period, timing resumes on the first scroll, click or key press in the reader. Book titles, identifiers and time intervals stay on this Mac in `~/Library/Application Support/me.limboy.gull/reading-history.json`. Timing starts with this feature. Earlier highlights and bookmarks appear by creation date while they remain saved.
+
 ## Build
 
 ```bash

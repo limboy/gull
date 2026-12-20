@@ -125,6 +125,8 @@ final class ReaderModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var tocTargets: [(index: Int, top: Double)] = []
     @ObservationIgnored private var rendered = false
+    @ObservationIgnored var onReadingChange: (() -> Void)?
+    var readyForReading: Bool { isPDF || (phase == .reflowable && rendered) }
 
     init(standalone: Bool) {
         isStandalone = standalone
@@ -174,6 +176,7 @@ final class ReaderModel {
         searchResults = []
         footnote = nil
         highlightKey = ""
+        onReadingChange?()
         pdf.unload()
         PositionStore.shared.flush()
     }
@@ -249,6 +252,8 @@ final class ReaderModel {
         didLoad(title: Self.looksIntentional(metadataTitle) ? metadataTitle! : title, identifier: identifier, path: url.path)
         phase = .pdf
         pdf.load(document: document, position: PositionStore.shared.position(for: url.path))
+
+        onReadingChange?()
 
         // Page text for the search index is extracted off the main thread.
         let pageCount = document.pageCount
@@ -345,8 +350,11 @@ final class ReaderModel {
 
     // MARK: Web reader events
 
-    func readerRendered() {
+    func readerRendered(token: String) {
+        // WebKit can deliver the previous book's message after a new load.
+        guard phase == .reflowable, self.token == token, !rendered else { return }
         rendered = true
+        onReadingChange?()
     }
 
     // MARK: History
