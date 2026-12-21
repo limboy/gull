@@ -79,15 +79,6 @@ nonisolated enum EPUBParser {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    /// Only the container and package XML are needed to identify a book.
-    static func publication(url: URL) throws -> (identifier: String, title: String) {
-        let zip = try ZipArchive(url: url)
-        try zip.assertReasonable()
-        let opf = try packageXML(zip).document
-        let metadata = ContentSanitizer.firstElement(in: opf, named: "metadata")
-        return (value("identifier", in: metadata), value("title", in: metadata))
-    }
-
     // MARK: Full parse
 
     static func parse(url: URL, token: String) throws -> ReflowableBook {

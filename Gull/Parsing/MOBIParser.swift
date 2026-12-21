@@ -89,9 +89,9 @@ nonisolated final class MobiFile {
     private(set) var resourceStart = 0xFFFF_FFFF
     private var huffman: HuffmanDecoder?
 
-    init(url: URL, metadataOnly: Bool = false) throws {
-        // Keep the mapping so a metadata lookup only touches the directory
-        // and header records, even in a large illustrated book.
+    init(url: URL) throws {
+        // Keep the file mapped so records are read on demand instead of
+        // copying a large illustrated book into memory up front.
         let data = try Data(contentsOf: url, options: .alwaysMapped)
         self.data = data
         guard data.count >= 78 else { throw BookError.malformed("Not a MOBI file") }
@@ -120,7 +120,6 @@ nonisolated final class MobiFile {
             }
         }
         if header.encryption != 0 { throw BookError.encrypted }
-        if metadataOnly { return }
         if header.compression == 17480 {
             huffman = try HuffmanDecoder(file: self)
         } else if header.compression != 1, header.compression != 2 {
@@ -540,10 +539,6 @@ nonisolated enum MOBIParser {
         book.author = Array(NSOrderedSet(array: file.exth.creators.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty })).compactMap { $0 as? String }.joined(separator: ", ")
         return book
-    }
-
-    static func publication(url: URL) throws -> (identifier: String, title: String) {
-        try publication(MobiFile(url: url, metadataOnly: true), url: url)
     }
 
     private static func publication(_ file: MobiFile, url: URL) -> (identifier: String, title: String) {

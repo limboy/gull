@@ -1,40 +1,31 @@
 import Foundation
 
-nonisolated struct ReadingTotals: Equatable {
-    var seconds: TimeInterval = 0
-    var highlights = 0
-    var bookmarks = 0
-
-    mutating func add(_ other: Self) {
-        seconds += other.seconds
-        highlights += other.highlights
-        bookmarks += other.bookmarks
-    }
-}
-
 /// All breakdowns use the same half-open range of local calendar days.
-/// Mark timestamps in Gull's existing stores are Unix milliseconds.
+/// A selected book filters the charts and totals; `books` always lists every
+/// book read in the period, so the list stays put while one is selected.
 nonisolated struct ReadingReport {
     struct Book: Identifiable {
         let id: String
         let title: String
-        var totals = ReadingTotals()
+        var seconds: TimeInterval = 0
     }
 
     let dates: [Date]
     let selectedTitle: String?
-    var daily: [ReadingTotals]
-    var hourly = Array(repeating: ReadingTotals(), count: 24)
-    var weekdays = Array(repeating: ReadingTotals(), count: 7)
+    var daily: [TimeInterval]
+    var hourly = Array(repeating: TimeInterval(0), count: 24)
+    /// Hours of each day in `dates`, for showing one day's detail.
+    var hourlyByDay: [[TimeInterval]]
+    var weekdays = Array(repeating: TimeInterval(0), count: 7)
     var books: [Book] = []
-    var total = ReadingTotals()
+    var total: TimeInterval = 0
     var earlierActivity: Date?
 
-    var readingDays: Int { daily.count { $0.seconds > 0 } }
+    var readingDays: Int { daily.count { $0 > 0 } }
     var longestStreak: Int {
         var run = 0, longest = 0
         for day in daily {
-            run = day.seconds > 0 ? run + 1 : 0
+            run = day > 0 ? run + 1 : 0
             longest = max(run, longest)
         }
         return longest
@@ -51,37 +42,35 @@ nonisolated struct ReadingReport {
     }
 
     init(ending day: Date, days: Int, calendar: Calendar = .current, bookKey: String? = nil,
-         history: ReadingHistory, highlights: [String: [Highlight]], bookmarks: [String: [Bookmark]],
-         libraryTitles: [String: String] = [:]) {
+         history: ReadingHistory) {
         func title(for key: String) -> String {
-            history.books[key]?.title ?? libraryTitles[key] ?? Self.fallbackTitle(for: key)
+            history.books[key]?.title ?? Self.fallbackTitle(for: key)
         }
         selectedTitle = bookKey.map(title)
         // Adding days preserves the hour, so normalize each bucket separately.
         dates = (1...days).map {
             calendar.startOfDay(for: calendar.date(byAdding: .day, value: $0 - days, to: day)!)
         }
-        daily = Array(repeating: ReadingTotals(), count: days)
+        daily = Array(repeating: 0, count: days)
+        hourlyByDay = Array(repeating: Array(repeating: 0, count: 24), count: days)
         let start = dates[0]
         let end = calendar.dateInterval(of: .day, for: day)!.end
         let dayIndices = Dictionary(uniqueKeysWithValues: dates.enumerated().map { ($1, $0) })
-        let keys = Set(history.books.keys).union(highlights.keys).union(bookmarks.keys)
-
-        for key in keys where bookKey == nil || key == bookKey {
+        for key in history.books.keys {
+            let included = bookKey == nil || key == bookKey
             var book = Book(id: key, title: title(for: key))
-            func add(_ values: ReadingTotals, at date: Date) {
-                if date < start {
-                    earlierActivity = max(earlierActivity ?? date, date)
-                    return
-                }
+            func add(_ seconds: TimeInterval, at date: Date) {
                 guard date < end, let index = dayIndices[calendar.startOfDay(for: date)] else { return }
-                daily[index].add(values)
-                hourly[calendar.component(.hour, from: date)].add(values)
-                book.totals.add(values)
+                book.seconds += seconds
+                guard included else { return }
+                let hour = calendar.component(.hour, from: date)
+                daily[index] += seconds
+                hourly[hour] += seconds
+                hourlyByDay[index][hour] += seconds
             }
 
             for interval in history.books[key]?.intervals ?? [] {
-                if interval.start < start {
+                if included, interval.start < start {
                     let previous = max(interval.start, min(interval.end, start).addingTimeInterval(-0.001))
                     earlierActivity = max(earlierActivity ?? previous, previous)
                 }
@@ -90,26 +79,20 @@ nonisolated struct ReadingReport {
                 while cursor < limit {
                     let next = min(calendar.dateInterval(of: .hour, for: cursor)?.end ?? limit, limit)
                     guard next > cursor else { break }
-                    add(ReadingTotals(seconds: next.timeIntervalSince(cursor)), at: cursor)
+                    add(next.timeIntervalSince(cursor), at: cursor)
                     cursor = next
                 }
             }
-            for highlight in highlights[key] ?? [] {
-                add(ReadingTotals(highlights: 1), at: Date(timeIntervalSince1970: highlight.createdAt / 1000))
-            }
-            for bookmark in bookmarks[key] ?? [] {
-                add(ReadingTotals(bookmarks: 1), at: Date(timeIntervalSince1970: bookmark.createdAt / 1000))
-            }
-            if book.totals != ReadingTotals() { books.append(book) }
+            if book.seconds > 0 { books.append(book) }
         }
 
-        for (date, values) in zip(dates, daily) {
+        for (date, seconds) in zip(dates, daily) {
             let weekday = (calendar.component(.weekday, from: date) - calendar.firstWeekday + 7) % 7
-            weekdays[weekday].add(values)
-            total.add(values)
+            weekdays[weekday] += seconds
+            total += seconds
         }
         books.sort {
-            if $0.totals.seconds != $1.totals.seconds { return $0.totals.seconds > $1.totals.seconds }
+            if $0.seconds != $1.seconds { return $0.seconds > $1.seconds }
             let order = $0.title.localizedStandardCompare($1.title)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }

@@ -272,32 +272,7 @@ import WebKit
         #expect(model.filePath == second.path)
     }
 
-    @Test func legacyMarksUseLibraryMetadataWithoutAddingReadingTime() async throws {
-        let url = try makeEPUB()
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let now = Date.now
-        let key = "publication:id-1"
-        let mark = Highlight(id: "h", chapterId: "c1", start: 0, end: 1, text: "x",
-                             createdAt: now.timeIntervalSince1970 * 1000)
-        let highlights = [key: [mark], "publication:missing": [mark]]
-        let history = ReadingHistory()
-        let request = PublicationTitleIndex.Request(history: history, highlights: highlights, bookmarks: [:],
-                                                    paths: [url.path + ".missing.epub", url.path])
-        let index = PublicationTitleIndex()
-        let titles = await index.titles(for: request)
-        #expect(titles == [key: "Test Book"])
-        let report = ReadingReport(ending: now, days: 7, bookKey: key, history: history,
-                                   highlights: highlights, bookmarks: [:], libraryTitles: titles)
-        #expect(report.selectedTitle == "Test Book")
-        #expect(report.books.first?.title == "Test Book")
-        #expect(report.total == ReadingTotals(highlights: 1))
-
-        // Replacing the file invalidates the cached metadata.
-        try Data("invalid".utf8).write(to: url, options: .atomic)
-        #expect(await index.titles(for: request).isEmpty)
-    }
-
-    @Test func kindleBookmarkUsesTheSamePublicationAsTheReader() async throws {
+    @Test func kindleBookUsesItsASINAndTitle() throws {
         // Minimal PalmDB with one MOBI header and an uncompressed text record.
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mobi")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -323,12 +298,8 @@ import WebKit
         let book = try MOBIParser.parse(url: url, token: "tok")
         #expect(book.chapters.first?.text.contains("Example") == true)
         let key = HighlightStore.key(filePath: url.path, identifier: book.identifier)
-        let bookmark = Bookmark(id: "b", position: ReadingPosition(progress: 0), chapterTitle: "", snippet: "", createdAt: 0)
-        let request = PublicationTitleIndex.Request(history: ReadingHistory(), highlights: [:],
-                                                    bookmarks: [key: [bookmark]], paths: [url.path])
-        let titles = await PublicationTitleIndex().titles(for: request)
-        #expect(titles == ["publication:42": title])
-        #expect(titles[key] == book.title)
+        #expect(key == "publication:42")
+        #expect(book.title == title)
     }
 
     @Test func parsesEPUB() throws {

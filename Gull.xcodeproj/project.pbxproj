@@ -15,7 +15,6 @@
 		265363287B2B7617FAC67694 /* LibrarySidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B52089771E95E004788F4EAF /* LibrarySidebar.swift */; };
 		3200E7B00676B2DF06FD4303 /* GullTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50E5C7A763E268B3F98A10AE /* GullTests.swift */; };
 		3335DA68DC02F2A20DF0A451 /* ReaderSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF03D83C34768EC43C88252E /* ReaderSettings.swift */; };
-		341F5B320FEA1C657216F925 /* PublicationTitleIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72A5F489E3D0B20695CC836C /* PublicationTitleIndex.swift */; };
 		3AD8EAB059E997AA80AEDA3B /* HighlightStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78DA437DDBB25E1C2682385F /* HighlightStore.swift */; };
 		3B54E88D5134FB02566F33D8 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B7962895C58E940312BEE6A /* AppDelegate.swift */; };
 		3DE36E5F31180D84040D183A /* WebReaderController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30287ADF8538048A0A293F21 /* WebReaderController.swift */; };
@@ -81,7 +80,6 @@
 		620589E90CF1D97C40DC68EA /* GullTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GullTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7100135A790BA9D3A784DEE7 /* MainMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainMenu.swift; sourceTree = "<group>"; };
 		713FFECBA9ECF228B5396A9A /* SearchIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchIndex.swift; sourceTree = "<group>"; };
-		72A5F489E3D0B20695CC836C /* PublicationTitleIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublicationTitleIndex.swift; sourceTree = "<group>"; };
 		758636935D52A2008BEC8460 /* Storage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage.swift; sourceTree = "<group>"; };
 		78DA437DDBB25E1C2682385F /* HighlightStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HighlightStore.swift; sourceTree = "<group>"; };
 		7A29D30A5738D96917E64933 /* AboutWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutWindow.swift; sourceTree = "<group>"; };
@@ -172,7 +170,6 @@
 				78DA437DDBB25E1C2682385F /* HighlightStore.swift */,
 				84FEA3E1F2995ECDE17B3CB3 /* LibraryModels.swift */,
 				01B7299B9CF142A810C01867 /* LibraryStore.swift */,
-				72A5F489E3D0B20695CC836C /* PublicationTitleIndex.swift */,
 				CF03D83C34768EC43C88252E /* ReaderSettings.swift */,
 				F6993D68BD8AA20D2E8DE6CD /* ReadingHistory.swift */,
 				156ECC20CD9B49A296344879 /* ReadingReport.swift */,
@@ -357,7 +354,6 @@
 				DB5B5BBBD00803020690DE71 /* MOBIParser.swift in Sources */,
 				42C17AD4373FD043FE43C7FE /* MainMenu.swift in Sources */,
 				70B5AF3733D39095132FD16E /* PDFReaderController.swift in Sources */,
-				341F5B320FEA1C657216F925 /* PublicationTitleIndex.swift in Sources */,
 				1B1EAE3B8305AF50ABAA4E87 /* ReaderDetailView.swift in Sources */,
 				808DA26855E3C8F22CA28750 /* ReaderModel.swift in Sources */,
 				8AF7D8D124ABD9B664AA00D2 /* ReaderSchemeHandler.swift in Sources */,

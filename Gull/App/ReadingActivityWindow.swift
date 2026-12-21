@@ -6,7 +6,7 @@ final class ReadingActivityWindowController: NSWindowController, NSWindowDelegat
 
     private init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 880, height: 760),
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: true)
         window.title = "Reading activity"
@@ -26,14 +26,14 @@ final class ReadingActivityWindowController: NSWindowController, NSWindowDelegat
             let size = window.frame.size
             window.contentViewController = NSHostingController(rootView: ReadingActivityView())
             window.setFrame(NSRect(origin: .zero, size: size), display: false)
-            if !window.setFrameUsingName("ReadingActivity") { window.center() }
+            if !window.setFrameUsingName("ReadingActivityWindow") { window.center() }
         }
         window.makeKeyAndOrderFront(nil)
     }
 
     func saveFrameIfOpen() {
         guard let window, window.contentViewController != nil else { return }
-        window.saveFrame(usingName: "ReadingActivity")
+        window.saveFrame(usingName: "ReadingActivityWindow")
     }
 
     func windowWillClose(_ notification: Notification) {

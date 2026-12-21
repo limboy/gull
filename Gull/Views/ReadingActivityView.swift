@@ -5,31 +5,13 @@ struct ReadingActivityView: View {
     @State private var days = 30
     @State private var offset = 0
     @State private var bookKey: String?
-    @State private var metric: ActivityMetric?
-    @State private var libraryTitles: [String: String] = [:]
-
-    private var titleRequest: PublicationTitleIndex.Request {
-        // Previously opened books are the most likely matches. Include the
-        // rest too, since a file may have moved since it was last read.
-        let paths = LibraryStore.shared.books.map(\.filePath)
-        var opened: [String] = [], others: [String] = []
-        for path in paths {
-            if PositionStore.shared.position(for: path) != nil { opened.append(path) }
-            else { others.append(path) }
-        }
-        return PublicationTitleIndex.Request(history: ReadingTracker.shared.history,
-                                             highlights: HighlightStore.shared.byBook,
-                                             bookmarks: BookmarkStore.shared.byBook, paths: opened + others)
-    }
+    @State private var selectedDay: Date?
 
     var body: some View {
-        let request = titleRequest
         TimelineView(.everyMinute) { context in
             let end = Calendar.current.date(byAdding: .day, value: -offset, to: context.date)!
             let report = ReadingReport(ending: end, days: days, bookKey: bookKey,
-                                       history: ReadingTracker.shared.history,
-                                       highlights: HighlightStore.shared.byBook,
-                                       bookmarks: BookmarkStore.shared.byBook, libraryTitles: libraryTitles)
+                                       history: ReadingTracker.shared.history)
             VStack(spacing: 0) {
                 controls(report)
                 Divider()
@@ -39,11 +21,9 @@ struct ReadingActivityView: View {
                     ScrollView {
                         VStack(spacing: 16) {
                             summary(report)
-                            ActivityCharts(report: report, selection: $metric)
-                            if bookKey == nil {
-                                BookBreakdown(report: report) { bookKey = $0.id }
-                            }
-                            Text("Time counts while a book is in the foreground and pauses after 5 minutes of inactivity. Highlights and bookmarks include saved marks from earlier versions.")
+                            ActivityCharts(report: report, selectedDay: $selectedDay)
+                            BookBreakdown(report: report, selection: $bookKey)
+                            Text("Time counts while a book is in the foreground and pauses after 5 minutes of inactivity.")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -51,15 +31,10 @@ struct ReadingActivityView: View {
                         }
                         .padding(22)
                     }
-                    .id(bookKey)
                 }
             }
         }
-        .task(id: request, priority: .utility) {
-            let titles = await PublicationTitleIndex.shared.titles(for: request)
-            if !Task.isCancelled { libraryTitles = titles }
-        }
-        .frame(minWidth: 720, minHeight: 510)
+        .frame(minWidth: 620, minHeight: 460)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -85,12 +60,6 @@ struct ReadingActivityView: View {
                 .fixedSize()
             }
             .labelStyle(.iconOnly)
-            if let title = report.selectedTitle {
-                HStack {
-                    Button { bookKey = nil } label: { Label("All books", systemImage: "chevron.left") }
-                    Text(title).font(.headline).lineLimit(1).help(title)
-                }
-            }
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 15)
@@ -100,7 +69,7 @@ struct ReadingActivityView: View {
         ContentUnavailableView {
             Label("No activity in this period", systemImage: "chart.bar")
         } description: {
-            Text("Read a book, highlight a passage or add a bookmark to see it here. Reading time is recorded on this Mac.")
+            Text("Read a book to see your reading time here. It is recorded on this Mac.")
         } actions: {
             if let date = report.earlierActivity {
                 Button("Show earlier activity") {
@@ -113,18 +82,16 @@ struct ReadingActivityView: View {
 
     private func summary(_ report: ReadingReport) -> some View {
         HStack(spacing: 12) {
-            figure("Reading time", duration(report.total.seconds), "clock", .blue)
-            figure("Daily average", duration(report.total.seconds / Double(days)), "calendar", .blue)
-            figure("Reading days", "\(report.readingDays) / \(days)", "book", .blue)
-            figure("Highlights", report.total.highlights.formatted(), "highlighter", .orange)
-            figure("Bookmarks", report.total.bookmarks.formatted(), "bookmark", .teal)
+            figure("Reading time", duration(report.total), "clock")
+            figure("Daily average", duration(report.total / Double(days)), "calendar")
+            figure("Reading days", "\(report.readingDays) / \(days)", "book")
         }
     }
 
-    private func figure(_ name: String, _ value: String, _ icon: String, _ color: Color) -> some View {
+    private func figure(_ name: String, _ value: String, _ icon: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Label { Text(name).foregroundStyle(.secondary) } icon: {
-                Image(systemName: icon).foregroundStyle(color)
+                Image(systemName: icon).foregroundStyle(.blue)
             }
             Text(value).font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
         }
@@ -135,65 +102,70 @@ struct ReadingActivityView: View {
     }
 }
 
-private enum ActivityMetric: String, CaseIterable {
-    case time = "Time", highlights = "Highlights", bookmarks = "Bookmarks"
-
-    var color: Color {
-        switch self {
-        case .time: .blue
-        case .highlights: .orange
-        case .bookmarks: .teal
-        }
-    }
-
-    func value(_ totals: ReadingTotals) -> Double {
-        switch self {
-        case .time: totals.seconds
-        case .highlights: Double(totals.highlights)
-        case .bookmarks: Double(totals.bookmarks)
-        }
-    }
-
-    func formatted(_ value: Double) -> String {
-        self == .time ? duration(value) : Int(value).formatted()
-    }
-}
-
 private func duration(_ seconds: TimeInterval) -> String {
     if seconds > 0 && seconds < 1 { return "<1s" }
     let value = Int(seconds)
     if value < 60 { return "\(value)s" }
-    if value < 3600 { return "\(value / 60)m \(value % 60)s" }
-    return "\(value / 3600)h \(value / 60 % 60)m"
+    if value < 3600 { return value % 60 == 0 ? "\(value / 60)m" : "\(value / 60)m \(value % 60)s" }
+    return value / 60 % 60 == 0 ? "\(value / 3600)h" : "\(value / 3600)h \(value / 60 % 60)m"
+}
+
+/// Round ticks in one unit, so every label reads on its own ("30m", not "0.5").
+private struct ValueAxis {
+    let unit: Double
+    let suffix: String
+    let step: Double
+    let top: Double
+
+    init(peak: TimeInterval) {
+        let candidates: [Double]
+        if peak < 60 {
+            (unit, suffix) = (1, "s")
+            candidates = [1, 2, 5, 10, 15, 20, 30]
+        } else if peak < 90 * 60 {
+            (unit, suffix) = (60, "m")
+            candidates = [1, 2, 5, 10, 15, 20, 30]
+        } else {
+            (unit, suffix) = (3600, "h")
+            candidates = [1, 2, 3, 4, 6, 8, 12, 24, 48, 100]
+        }
+        // Scale to whole seconds, as labelled: 2m 0.4s shouldn't add an empty 3m band.
+        let value = peak.rounded(.down) / unit
+        step = candidates.first { value / $0 <= 4 } ?? candidates.last!
+        top = max(1, (value / step).rounded(.up)) * step
+    }
+
+    var ticks: [Double] { stride(from: 0, through: top, by: step).map { $0 } }
+
+    func label(_ value: Double) -> String { value == 0 ? "0" : "\(Int(value))\(suffix)" }
 }
 
 private struct ActivityCharts: View {
     let report: ReadingReport
-    @Binding var selection: ActivityMetric?
+    @Binding var selectedDay: Date?
 
-    // A returning reader can immediately explore historical marks, even
-    // before the first timed read.
-    private var metric: ActivityMetric {
-        selection ?? (report.total.seconds > 0 ? .time : report.total.highlights > 0 ? .highlights : .bookmarks)
+    private var dayIndex: Binding<Int?> {
+        Binding(get: { selectedDay.flatMap { report.dates.firstIndex(of: $0) } },
+                set: { selectedDay = $0.map { report.dates[$0] } })
     }
 
     var body: some View {
+        let day = dayIndex.wrappedValue
         VStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Daily activity").font(.headline)
+                    Text("Daily reading").font(.headline)
                     Spacer()
-                    Picker("Measure", selection: Binding(get: { metric }, set: { selection = $0 })) {
-                        ForEach(ActivityMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    Text(day == nil ? "Click a day to see its hours" : "Click it again to show all days")
+                        .font(.callout).foregroundStyle(.tertiary)
                 }
-                ActivityChart(values: report.daily, metric: metric, labels: report.dates.map {
+                ActivityChart(values: report.daily, labels: report.dates.map {
                     report.daily.count == 7 ? $0.formatted(.dateTime.weekday()) : $0.formatted(.dateTime.month(.abbreviated).day())
                 }, details: report.dates.map { $0.formatted(.dateTime.weekday().month().day()) },
-                              step: report.daily.count == 7 ? 1 : report.daily.count == 30 ? 4 : 14)
-                    .frame(height: 165)
-                if metric == .time, report.longestStreak > 0 {
+                              step: report.daily.count == 7 ? 1 : report.daily.count == 30 ? 4 : 14,
+                              selection: dayIndex)
+                    .frame(height: 160)
+                if report.longestStreak > 0 {
                     Text("Longest streak in this period · \(report.longestStreak) \(report.longestStreak == 1 ? "day" : "days")")
                         .foregroundStyle(.secondary)
                         .font(.callout)
@@ -201,25 +173,20 @@ private struct ActivityCharts: View {
             }
             .activityPanel()
 
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
                     Text("Time of day").font(.headline)
-                    ActivityChart(values: report.hourly, metric: metric,
-                                  labels: (0..<24).map { String(format: "%02d", $0) },
-                                  details: (0..<24).map { String(format: "%02d:00–%02d:00", $0, $0 + 1) }, step: 4)
+                    Text(day.map { report.dates[$0].formatted(.dateTime.weekday().month().day()) }
+                         ?? "All \(report.daily.count) days")
+                        .foregroundStyle(day == nil ? Color.secondary : Color.blue)
                 }
-                .activityPanel()
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Day of week").font(.headline)
-                    let calendar = Calendar.current
-                    let indices = (0..<7).map { ($0 + calendar.firstWeekday - 1) % 7 }
-                    ActivityChart(values: report.weekdays, metric: metric,
-                                  labels: indices.map { calendar.shortStandaloneWeekdaySymbols[$0] },
-                                  details: indices.map { calendar.standaloneWeekdaySymbols[$0] }, step: 1)
-                }
-                .activityPanel()
+                ActivityChart(values: day.map { report.hourlyByDay[$0] } ?? report.hourly,
+                              labels: (0..<24).map { String(format: "%02d", $0) },
+                              details: (0..<24).map { String(format: "%02d:00–%02d:00", $0, $0 + 1) },
+                              step: 2)
+                    .frame(height: 140)
             }
-            .frame(height: 184)
+            .activityPanel()
         }
     }
 }
@@ -234,100 +201,145 @@ private extension View {
 }
 
 private struct ActivityChart: View {
-    let values: [ReadingTotals]
-    let metric: ActivityMetric
+    let values: [TimeInterval]
     let labels: [String]
     let details: [String]
     let step: Int
-    @State private var selection: String?
+    /// When given, a click selects a bar and a second click clears it.
+    var selection: Binding<Int?>?
+    @State private var hover: Int?
+    @State private var plotWidth: CGFloat = 0
+
+    // Few wide slots would otherwise draw slabs; keep bars slim.
+    private var barWidth: MarkDimension {
+        guard plotWidth > 0 else { return .ratio(0.7) }
+        return .fixed(min(plotWidth / CGFloat(values.count) * 0.7, 40))
+    }
 
     var body: some View {
-        let amounts = values.map(metric.value)
-        let peak = amounts.indices.max { amounts[$0] < amounts[$1] } ?? 0
-        let selected = selection.flatMap(Int.init).flatMap { amounts.indices.contains($0) ? $0 : nil }
-        let index = selected ?? peak
-        let unit: Double = metric == .time && amounts[peak] >= 60 ? 60 : 1
+        let peak = values.indices.max { values[$0] < values[$1] } ?? 0
+        let selected = selection?.wrappedValue.flatMap { values.indices.contains($0) ? $0 : nil }
+        let focus = hover ?? selected
+        let index = focus ?? peak
+        let axis = ValueAxis(peak: values[peak])
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if amounts[peak] > 0 {
-                    Text("\(selected == nil ? "Peak · " : "")\(details[index]) · \(metric.formatted(amounts[index]))")
+            Group {
+                if values[peak] > 0 || focus != nil {
+                    Text("\(focus == nil ? "Peak · " : "")\(details[index]) · \(duration(values[index]))")
                         .monospacedDigit()
                 } else {
-                    Text(metric == .time ? "No time recorded" : "No \(metric.rawValue.lowercased())")
+                    Text("No time recorded")
                 }
-                Spacer()
-                Text(metric == .time ? (unit == 60 ? "Minutes" : "Seconds") : metric.rawValue)
             }
             .font(.callout)
             .foregroundStyle(.secondary)
             .lineLimit(1)
-            Chart(amounts.indices, id: \.self) { i in
-                BarMark(x: .value("Period", String(i)), y: .value(metric.rawValue, amounts[i] / unit),
-                        width: .ratio(0.72))
-                    .cornerRadius(3)
-                    .foregroundStyle(metric.color.gradient)
-                    .opacity(selected == nil || index == i ? 1 : 0.4)
+            Chart(values.indices, id: \.self) { i in
+                BarMark(x: .value("Period", String(i)), y: .value("Time", values[i] / axis.unit),
+                        width: barWidth)
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
+                    .foregroundStyle(Color.blue.gradient)
+                    .opacity(focus == nil || i == focus || i == selected ? 1 : 0.35)
                     .accessibilityLabel(details[i])
-                    .accessibilityValue(metric.formatted(amounts[i]))
+                    .accessibilityValue(duration(values[i]))
             }
-            .chartXSelection(value: $selection)
             .chartXAxis {
                 AxisMarks { tick in
                     if let raw = tick.as(String.self), let i = Int(raw), i.isMultiple(of: step), labels.indices.contains(i) {
-                        AxisValueLabel { Text(labels[i]) }
+                        AxisValueLabel {
+                            Text(labels[i]).foregroundStyle(i == selected ? Color.blue : Color.secondary)
+                        }
                     }
                 }
             }
             .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(minimumStride: 1, desiredCount: 4)) {
-                    AxisGridLine()
-                    AxisValueLabel()
+                AxisMarks(position: .leading, values: axis.ticks) { tick in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: tick.index == 0 ? [] : [2, 3]))
+                    AxisValueLabel {
+                        if let value = tick.as(Double.self) { Text(axis.label(value)).monospacedDigit() }
+                    }
                 }
             }
-            .chartYScale(domain: 0...max(1, (amounts[peak] / unit).rounded(.up)))
+            .chartYScale(domain: 0...axis.top)
+            .chartPlotStyle { $0.onGeometryChange(for: CGFloat.self, of: \.size.width) { plotWidth = $0 } }
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            if case .active(let point) = phase { hover = bar(at: point, proxy, geometry) } else { hover = nil }
+                        }
+                        .onTapGesture { point in
+                            guard let selection, let i = bar(at: point, proxy, geometry) else { return }
+                            selection.wrappedValue = selection.wrappedValue == i ? nil : i
+                        }
+                }
+            }
         }
+    }
+
+    private func bar(at point: CGPoint, _ proxy: ChartProxy, _ geometry: GeometryProxy) -> Int? {
+        guard let frame = proxy.plotFrame else { return nil }
+        let plot = geometry[frame]
+        guard plot.insetBy(dx: 0, dy: -24).contains(point) else { return nil }
+        return proxy.value(atX: point.x - plot.minX, as: String.self).flatMap(Int.init)
     }
 }
 
 private struct BookBreakdown: View {
     let report: ReadingReport
-    let select: (ReadingReport.Book) -> Void
+    @Binding var selection: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let total = report.books.reduce(0) { $0 + $1.seconds }
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Books (\(report.books.count))").font(.headline)
                 Spacer()
-                Text("Time").frame(width: 86, alignment: .trailing)
-                Text("Highlights").frame(width: 84, alignment: .trailing)
-                Text("Bookmarks").frame(width: 84, alignment: .trailing)
+                Text("Time").foregroundStyle(.secondary).frame(width: 86, alignment: .trailing)
             }
+            .padding(.horizontal, 8)
             .padding(.trailing, 22)
-            .foregroundStyle(.secondary)
             ForEach(report.books) { book in
-                Divider()
-                Button { select(book) } label: {
+                let selected = selection == book.id
+                Button { selection = selected ? nil : book.id } label: {
                     HStack {
                         Text(book.title).lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        if report.total.seconds > 0 {
-                            ProgressView(value: book.totals.seconds, total: report.total.seconds)
-                                .progressViewStyle(.linear)
-                                .frame(width: 110)
-                                .tint(.blue)
-                        }
-                        Text(duration(book.totals.seconds)).frame(width: 86, alignment: .trailing)
-                        Text(book.totals.highlights.formatted()).frame(width: 84, alignment: .trailing)
-                        Text(book.totals.bookmarks.formatted()).frame(width: 84, alignment: .trailing)
-                        Image(systemName: "chevron.right").foregroundStyle(.tertiary).frame(width: 14)
+                        ShareBar(fraction: book.seconds / max(total, 1))
+                        Text(duration(book.seconds)).frame(width: 86, alignment: .trailing)
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(selected ? AnyShapeStyle(.blue) : AnyShapeStyle(.tertiary))
+                            .frame(width: 14)
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 7)
+                    .foregroundStyle(selection == nil || selected ? .primary : .secondary)
+                    .background(selected ? Color.blue.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 7))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Show activity for \(book.title)")
+                .help(selected ? "Show all books" : "Show only \(book.title)")
             }
         }
         .monospacedDigit()
         .activityPanel()
+    }
+}
+
+/// Unlike a progress view, an empty share draws no knob at the start.
+private struct ShareBar: View {
+    let fraction: Double
+    private static let width: CGFloat = 110
+
+    var body: some View {
+        Capsule()
+            .fill(.quaternary)
+            .overlay(alignment: .leading) {
+                if fraction > 0 {
+                    Capsule().fill(.blue).frame(width: max(6, Self.width * min(fraction, 1)))
+                }
+            }
+            .frame(width: Self.width, height: 6)
+            .accessibilityHidden(true)
     }
 }

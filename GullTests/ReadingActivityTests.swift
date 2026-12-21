@@ -43,38 +43,28 @@ import Testing
         history.record(key: "a", title: "A", interval: DateInterval(start: start - 600, duration: 1200))
         history.record(key: "b", title: "B", interval: DateInterval(start: start + 86400 - 600, duration: 1800))
         let report = ReadingReport(ending: start + 86400, days: 3, calendar: calendar,
-                                   history: history, highlights: [:], bookmarks: [:])
-        #expect(report.daily.map(\.seconds) == [600, 1200, 1200])
-        #expect(report.total.seconds == 3000)
-        #expect(report.hourly[0].seconds == 1800)
-        #expect(report.hourly[23].seconds == 1200)
-        #expect(report.weekdays.map(\.seconds) == [0, 600, 1200, 1200, 0, 0, 0])
+                                   history: history)
+        #expect(report.daily == [600, 1200, 1200])
+        #expect(report.total == 3000)
+        #expect(report.hourly[0] == 1800)
+        #expect(report.hourly[23] == 1200)
+        #expect(report.weekdays == [0, 600, 1200, 1200, 0, 0, 0])
         #expect(report.books.map(\.id) == ["b", "a"])
         #expect(report.longestStreak == 3)
         let filtered = ReadingReport(ending: start, days: 1, calendar: calendar, bookKey: "a",
-                                     history: history, highlights: [:], bookmarks: [:])
-        #expect(filtered.total.seconds == 600)
+                                     history: history)
+        #expect(filtered.total == 600)
         #expect(filtered.readingDays == 1)
         #expect(filtered.earlierActivity! < start)
+        #expect(filtered.books.map(\.id) == ["a", "b"])
+        #expect(report.hourlyByDay[1][0] == 600)
+        #expect(report.hourlyByDay[1][23] == 600)
+        #expect(report.hourlyByDay[2][0] == 1200)
+        let selected = ReadingReport(ending: start + 86400, days: 3, calendar: calendar, bookKey: "a", history: history)
+        #expect(selected.books.map(\.id) == ["b", "a"])
+        #expect(selected.total == 1200)
     }
 
-    @Test func savedMarksUseMillisecondsAndDoNotInventReadingTime() {
-        let marks = [-1.0, 0, 86400].map { offset in
-            Highlight(id: String(offset), chapterId: "", start: 0, end: 1, text: "x",
-                      createdAt: (start + offset).timeIntervalSince1970 * 1000)
-        }
-        let bookmark = Bookmark(id: "b", position: ReadingPosition(progress: 0), chapterTitle: "", snippet: "",
-                                createdAt: (start + 43200).timeIntervalSince1970 * 1000)
-        let report = ReadingReport(ending: start, days: 1, calendar: calendar, history: ReadingHistory(),
-                                   highlights: ["/Book.pdf": marks], bookmarks: ["/Book.pdf": [bookmark]])
-        #expect(report.total == ReadingTotals(highlights: 1, bookmarks: 1))
-        #expect(report.hourly[0].highlights == 1)
-        #expect(report.hourly[12].bookmarks == 1)
-        #expect(report.books.first?.title == "Book")
-        #expect(report.earlierActivity == start - 1)
-        #expect(report.readingDays == 0)
-        #expect(report.longestStreak == 0)
-    }
 
     @Test func repeatedHourAndMissingHour() throws {
         var local = calendar
@@ -84,10 +74,10 @@ import Testing
             var history = ReadingHistory()
             history.record(key: "a", title: "A", interval: DateInterval(start: midnight - 60, duration: 26 * 3600))
             let report = ReadingReport(ending: midnight, days: 1, calendar: local,
-                                       history: history, highlights: [:], bookmarks: [:])
-            #expect(report.total.seconds == Double(hours * 3600))
-            #expect(report.hourly[1].seconds == (hours == 25 ? 7200 : 3600))
-            #expect(report.hourly[2].seconds == (hours == 23 ? 0 : 3600))
+                                       history: history)
+            #expect(report.total == Double(hours * 3600))
+            #expect(report.hourly[1] == (hours == 25 ? 7200 : 3600))
+            #expect(report.hourly[2] == (hours == 23 ? 0 : 3600))
         }
     }
 
@@ -151,10 +141,9 @@ import Testing
             history.record(key: "a", title: "A", interval: DateInterval(start: date(day), duration: 60))
         }
         history.record(key: "b", title: "B", interval: DateInterval(start: date(10, hour: 0) - 30, duration: 60))
-        let report = ReadingReport(ending: transition, days: 7, calendar: local, history: history,
-                                   highlights: [:], bookmarks: [:])
+        let report = ReadingReport(ending: transition, days: 7, calendar: local, history: history)
         #expect(report.dates.map { local.component(.hour, from: $0) } == [0, 0, 0, 0, 0, 0, 1])
-        #expect(report.daily.map(\.seconds) == [60, 60, 60, 60, 60, 60, 90])
+        #expect(report.daily == [60, 60, 60, 60, 60, 60, 90])
         #expect(report.longestStreak == 7)
         #expect(ReadingReport.periodOffset(containing: transition, today: date(16, hour: 0), days: 7, calendar: local) == 7)
         #expect(ReadingReport.periodOffset(containing: date(3), today: date(9), days: 7, calendar: local) == 0)
@@ -165,17 +154,17 @@ import Testing
         let key = "publication:z"
         func selectedTitle() -> String? {
             ReadingReport(ending: start - 86400, days: 7, calendar: calendar, bookKey: key,
-                          history: history, highlights: [:], bookmarks: [:]).selectedTitle
+                          history: history).selectedTitle
         }
         #expect(selectedTitle() == "Book · z")
         history.record(key: key, title: "Same", interval: DateInterval(start: start, duration: 0.0005))
         history.record(key: "a", title: "Same", interval: DateInterval(start: start + 100, duration: 0.0005))
         #expect(selectedTitle() == "Same")
-        let report = ReadingReport(ending: start, days: 1, calendar: calendar, history: history,
-                                   highlights: [:], bookmarks: [:])
+        let report = ReadingReport(ending: start, days: 1, calendar: calendar, history: history)
         #expect(report.books.map(\.id) == ["a", key])
         let next = ReadingReport(ending: start + 86400, days: 1, calendar: calendar, bookKey: key,
-                                 history: history, highlights: [:], bookmarks: [:])
+                                 history: history)
         #expect(next.earlierActivity == start)
     }
 }
+
