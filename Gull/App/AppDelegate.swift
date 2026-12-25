@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         ReadingTracker.shared.stop()
         ReadingActivityWindowController.shared.saveFrameIfOpen()
+        ZLibraryWindowController.shared.saveFrameIfOpen()
         LibraryStore.shared.flush()
         HighlightStore.shared.flush()
         PositionStore.shared.flush()

@@ -97,6 +97,8 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item("Reading activity", #selector(ReadingActivityWindowController.show(_:)), "5",
                           [.command, .option], target: ReadingActivityWindowController.shared))
+        menu.addItem(item("Z-Library…", #selector(ZLibraryWindowController.show(_:)), "6",
+                          [.command, .option], target: ZLibraryWindowController.shared))
         menu.addItem(.separator())
         menu.addItem(item("Bigger text", #selector(ReaderWindowController.biggerText(_:)), "+"))
         menu.addItem(item("Smaller text", #selector(ReaderWindowController.smallerText(_:)), "-"))

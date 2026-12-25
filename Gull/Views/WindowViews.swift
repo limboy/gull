@@ -74,6 +74,14 @@ private struct ReaderChrome: ViewModifier {
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
+                    ZLibraryWindowController.shared.show(nil)
+                } label: {
+                    Label("Z-Library", systemImage: "arrow.down.doc")
+                }
+                .help("Z-Library")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
                     ReadingActivityWindowController.shared.show(nil)
                 } label: {
                     Label("Reading activity", systemImage: "chart.bar")

@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// Gull › Settings: the app's appearance (Auto, Light, Dark), the reading theme
@@ -6,6 +7,7 @@ import SwiftUI
 /// its own from the toolbar). There is one of it, and it is never restored at launch.
 final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
+    fileprivate let tabState = SettingsTabState()
 
     private init() {
         let window = NSWindow(
@@ -17,7 +19,7 @@ final class SettingsWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.tabbingMode = .disallowed
-        window.contentViewController = NSHostingController(rootView: SettingsView())
+        window.contentViewController = NSHostingController(rootView: SettingsRootView(state: tabState))
         super.init(window: window)
     }
 
@@ -25,9 +27,41 @@ final class SettingsWindowController: NSWindowController {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc func show(_ sender: Any?) {
+        tabState.selectedTab = .general
+        present()
+    }
+
+    @objc func showZLibrary(_ sender: Any?) {
+        tabState.selectedTab = .zLibrary
+        present()
+    }
+
+    private func present() {
         guard let window else { return }
         if !window.isVisible { window.center() }
         window.makeKeyAndOrderFront(nil)
+    }
+}
+
+@Observable
+fileprivate final class SettingsTabState {
+    enum Tab: Hashable { case general, zLibrary }
+    var selectedTab: Tab = .general
+}
+
+private struct SettingsRootView: View {
+    @Bindable var state: SettingsTabState
+
+    var body: some View {
+        TabView(selection: $state.selectedTab) {
+            SettingsView()
+                .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(SettingsTabState.Tab.general)
+            ZLibrarySettingsView()
+                .tabItem { Label("Z-Library", systemImage: "arrow.down.doc") }
+                .tag(SettingsTabState.Tab.zLibrary)
+        }
+        .fixedSize()
     }
 }
 
