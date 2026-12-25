@@ -20,6 +20,8 @@ final class ZLibraryStore {
     private static let downloadFolderDefaultsKey = "zlibrary.downloadFolder"
 
     private(set) var session: ZLibrarySession?
+    private(set) var savedEmail = ""
+    private(set) var savedPassword = ""
     private(set) var profile: ZLibraryProfile?
     private(set) var customMirrors: [String] = []
     private(set) var mirrorStatus: ZLibraryMirrorStatus?
@@ -99,11 +101,15 @@ final class ZLibraryStore {
         self.customMirrors = UserDefaults.standard.stringArray(forKey: Self.customMirrorsDefaultsKey) ?? []
         self.downloadFolderPath = UserDefaults.standard.string(forKey: Self.downloadFolderDefaultsKey) ?? ""
 
-        if let loaded = ZLibraryKeychain.loadSession(), loaded.isValid {
-            self.session = loaded
-            self.domain = loaded.domain
-            let client = self.client
-            Task { await client.updateSession(loaded) }
+        if let stored = ZLibraryCredentialsStore.load() {
+            self.savedEmail = stored.email
+            self.savedPassword = stored.password
+            if let loaded = stored.session, loaded.isValid {
+                self.session = loaded
+                self.domain = loaded.domain
+                let client = self.client
+                Task { await client.updateSession(loaded) }
+            }
         }
     }
 
@@ -129,6 +135,8 @@ final class ZLibraryStore {
                 email: trimmedEmail,
                 password: password
             )
+            savedEmail = trimmedEmail
+            savedPassword = password
             applySession(newSession)
             await refreshProfile()
         } catch {
@@ -189,7 +197,9 @@ final class ZLibraryStore {
     func signOut() {
         for task in downloadTasks.values { task.cancel() }
         downloadTasks.removeAll()
-        ZLibraryKeychain.clearSession()
+        ZLibraryCredentialsStore.clear()
+        savedEmail = ""
+        savedPassword = ""
         session = nil
         profile = nil
         authError = nil
@@ -222,7 +232,9 @@ final class ZLibraryStore {
     private func applySession(_ newSession: ZLibrarySession) {
         session = newSession
         domain = newSession.domain
-        ZLibraryKeychain.saveSession(newSession)
+        ZLibraryCredentialsStore.save(
+            ZLibraryStoredCredentials(email: savedEmail, password: savedPassword, session: newSession)
+        )
         let client = self.client
         Task { await client.updateSession(newSession) }
     }

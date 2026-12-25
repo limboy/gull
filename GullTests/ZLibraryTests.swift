@@ -320,4 +320,25 @@ import Testing
         #expect(threads[1].comment.id == "3")
         #expect(threads[1].missingParent)
     }
+
+    @Test func persistsCredentialsWithOwnerOnlyPermissions() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gull-zlib-cred-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appendingPathComponent("zlibrary-session.json")
+
+        let stored = ZLibraryStoredCredentials(
+            email: "reader@example.com",
+            password: "secret",
+            session: ZLibrarySession(domain: "https://z-lib.gd", cookies: ["remix_userid": "1", "remix_userkey": "abc"])
+        )
+        #expect(ZLibraryCredentialsStore.save(stored, to: fileURL))
+        #expect(ZLibraryCredentialsStore.load(from: fileURL) == stored)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        #expect(perms == 0o600)
+
+        #expect(ZLibraryCredentialsStore.clear(at: fileURL))
+        #expect(ZLibraryCredentialsStore.load(from: fileURL) == nil)
+    }
 }

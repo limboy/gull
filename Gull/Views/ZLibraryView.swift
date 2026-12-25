@@ -887,7 +887,7 @@ struct ZLibraryAccountForm: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text("Session stored in macOS Keychain for \(store.domain)")
+                            Text("Session saved locally for \(store.domain)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -904,25 +904,21 @@ struct ZLibraryAccountForm: View {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
                     GridRow {
                         Text("Email:").gridColumnAlignment(.trailing)
-                        TextField("you@example.com", text: $email)
+                        TextField("", text: $email, prompt: Text(verbatim: "you@example.com").foregroundStyle(.secondary))
                             .textFieldStyle(.roundedBorder)
                     }
                     GridRow {
                         Text("Password:")
-                        SecureField("Password", text: $password)
+                        SecureField("", text: $password, prompt: Text(verbatim: "Password").foregroundStyle(.secondary))
                             .textFieldStyle(.roundedBorder)
                             .onSubmit {
-                                let pw = password
-                                password = ""
-                                Task { await store.signIn(email: email, password: pw) }
+                                Task { await store.signIn(email: email, password: password) }
                             }
                     }
                 }
                 HStack(spacing: 8) {
                     Button("Sign in") {
-                        let pw = password
-                        password = ""
-                        Task { await store.signIn(email: email, password: pw) }
+                        Task { await store.signIn(email: email, password: password) }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(store.isAuthenticating || email.isEmpty || password.isEmpty)
@@ -936,9 +932,10 @@ struct ZLibraryAccountForm: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                Text("Only session cookies (remix_userid, remix_userkey) are stored in Keychain. Passwords are never saved.")
+                Text("Credentials and session cookies are stored in ~/Library/Application Support/me.limboy.gull/zlibrary-session.json (0600).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let error = store.authError {
@@ -946,6 +943,16 @@ struct ZLibraryAccountForm: View {
                     .font(.caption)
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
+            }
+        }
+        .onAppear {
+            if email.isEmpty { email = store.savedEmail }
+            if password.isEmpty { password = store.savedPassword }
+        }
+        .onChange(of: store.isSignedIn) { _, signedIn in
+            if !signedIn {
+                email = store.savedEmail
+                password = store.savedPassword
             }
         }
     }
